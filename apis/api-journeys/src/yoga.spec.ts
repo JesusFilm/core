@@ -67,23 +67,37 @@ describe('yoga response cache', () => {
       expect(ttlPerSchemaCoordinate).toHaveProperty([coordinate], 0)
   })
 
-  it('sets a TTL for every query that is not open to everyone', () => {
+  it('caches only the listed queries', () => {
     // A cache hit skips the access check in the resolver, and the default TTL
-    // is forever. Only add a query here if a signed-out caller may read
-    // everything it returns.
+    // is forever. Only add a public query if a signed-out caller may read
+    // everything it returns. A short-lived one outlives the caller's access by
+    // its TTL.
     const publicCoordinates = ['Query._service']
+    const shortLivedCoordinates = {
+      'Query.journeysPlausibleStatsAggregate': 5000,
+      'Query.journeysPlausibleStatsBreakdown': 5000,
+      'Query.journeysPlausibleStatsRealtimeVisitors': 5000,
+      'Query.journeysPlausibleStatsTimeseries': 5000,
+      'Query.templateFamilyStatsAggregate': 5000,
+      'Query.templateFamilyStatsBreakdown': 5000
+    }
     const queryCoordinates = Object.keys(
       schema.getQueryType()?.getFields() ?? {}
     ).map((name) => `Query.${name}`)
 
     expect(queryCoordinates).toContain('Query.journeyVisitorExport')
     expect(
-      queryCoordinates.filter(
-        (coordinate) =>
-          !(coordinate in ttlPerSchemaCoordinate) &&
-          !publicCoordinates.includes(coordinate)
+      Object.fromEntries(
+        queryCoordinates
+          .filter((coordinate) => ttlPerSchemaCoordinate[coordinate] !== 0)
+          .map((coordinate) => [coordinate, ttlPerSchemaCoordinate[coordinate]])
       )
-    ).toEqual([])
+    ).toEqual({
+      ...shortLivedCoordinates,
+      ...Object.fromEntries(
+        publicCoordinates.map((coordinate) => [coordinate, undefined])
+      )
+    })
   })
 
   it('never caches the simple journey read', () => {

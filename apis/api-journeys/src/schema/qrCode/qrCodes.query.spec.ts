@@ -9,6 +9,8 @@ import { prismaMock } from '../../../test/prismaMock'
 import { qrCodeRow } from '../../../test/qrCodeFixtures'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
 
+import { qrCodeReadAccessWhere } from './qrCode.acl'
+
 vi.mock('@core/yoga/firebaseClient', () => ({
   getUserFromPayload: vi.fn()
 }))
@@ -84,7 +86,11 @@ describe('qrCodes', () => {
 
       expect(prismaMock.qrCode.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { campaignRegionLanguages: { none: {} }, ...where }
+          where: {
+            campaignRegionLanguages: { none: {} },
+            AND: [qrCodeReadAccessWhere(mockUser)],
+            ...where
+          }
         })
       )
       expect(result.data?.qrCodes.map(({ id }) => id)).toEqual([

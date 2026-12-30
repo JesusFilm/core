@@ -18,6 +18,39 @@ export const INCLUDE_QR_CODE_ACL = {
 } satisfies Prisma.QrCodeInclude
 
 /**
+ * QR codes of the user's teams and of journeys they own or edit, plus those of
+ * templates for publishers. Being able to read a journey is not enough.
+ */
+export function qrCodeReadAccessWhere(user: User): Prisma.QrCodeWhereInput {
+  const isPublisher = user.roles?.includes('publisher') === true
+  return {
+    OR: [
+      {
+        team: {
+          userTeams: {
+            some: {
+              userId: user.id,
+              role: { in: [UserTeamRole.manager, UserTeamRole.member] }
+            }
+          }
+        }
+      },
+      {
+        journey: {
+          userJourneys: {
+            some: {
+              userId: user.id,
+              role: { in: [UserJourneyRole.owner, UserJourneyRole.editor] }
+            }
+          }
+        }
+      },
+      ...(isPublisher ? [{ journey: { template: true } }] : [])
+    ]
+  }
+}
+
+/**
  * Nobody manages a Campaign QR Code (one a campaign Share Language owns)
  * through the QR mutations: its Share Language owns the target, the colours
  * are fixed and the Share Language delete owns removal. Its `journeyId` is

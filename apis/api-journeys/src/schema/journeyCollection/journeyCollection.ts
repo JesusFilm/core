@@ -1,5 +1,6 @@
 import { builder } from '../builder'
 import { JourneyRef } from '../journey/journey'
+import { visibleJourneyWhere } from '../journey/journey.acl'
 
 export const JourneyCollectionRef = builder.prismaObject('JourneyCollection', {
   shareable: true,
@@ -10,14 +11,15 @@ export const JourneyCollectionRef = builder.prismaObject('JourneyCollection', {
     customDomains: t.relation('customDomains', { nullable: true }),
     journeys: t.field({
       type: [JourneyRef],
-      select: {
+      select: (_args, context) => ({
         journeyCollectionJourneys: {
+          where: { journey: visibleJourneyWhere(context) },
           include: {
             journey: true
           },
           orderBy: { order: 'asc' }
         }
-      },
+      }),
       resolve: async ({ journeyCollectionJourneys }) => {
         return journeyCollectionJourneys.map((jcj) => jcj.journey)
       }

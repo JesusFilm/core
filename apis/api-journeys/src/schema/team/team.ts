@@ -4,6 +4,7 @@ import { isInTeam } from '../authScopes'
 import { builder } from '../builder'
 import { TEAM_DOMAINS_WHERE } from '../customDomain/teamDomainsWhere'
 import { IntegrationRef } from '../integration/integration'
+import { QrCodeRef } from '../qrCode/qrCode'
 import { UserTeamRef } from '../userTeam/userTeam'
 
 export const TeamRef = builder.prismaObject('Team', {
@@ -56,6 +57,18 @@ export const TeamRef = builder.prismaObject('Team', {
         })
       }
     }),
-    qrCodes: t.relation('qrCodes', { nullable: false })
+    qrCodes: t.prismaField({
+      type: [QrCodeRef],
+      nullable: false,
+      resolve: async (query, team, _args, context) => {
+        if (context.type !== 'authenticated') return []
+        if (!(await isInTeam({ context, teamId: team.id }))) return []
+
+        return await prisma.qrCode.findMany({
+          ...query,
+          where: { teamId: team.id }
+        })
+      }
+    })
   })
 })

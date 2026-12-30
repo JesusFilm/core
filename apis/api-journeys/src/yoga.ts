@@ -29,7 +29,8 @@ const cacheSessions = new WeakMap<object, string | null>()
 /**
  * Resolves who is asking before the response cache looks for an answer. The
  * lookup runs before the context is built, so the caller has to come from the
- * signed request params. Mirrors the context types: one session per user, one
+ * params the gateway forwards. The signature covers the query and variables
+ * only, so the caller is trusted as far as the gateway is. Mirrors the context types: one session per user, one
  * for interop, and null (shared) for signed-out callers only.
  *
  * Must be listed after the HMAC validation and before the response cache.
