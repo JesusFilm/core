@@ -306,7 +306,7 @@ describe('isolated MCP image resolver decisions', () => {
 
   it('routes restricted allocation to the owning upload module', async () => {
     const image = { id: 'image' }
-    vi.mocked(allocateMcpImageUpload).mockResolvedValue(image as never)
+    vi.mocked(allocateMcpImageUpload).mockResolvedValue(image)
     await expect(allocate({}, null, {}, context)).resolves.toEqual(image)
     expect(allocateMcpImageUpload).toHaveBeenCalledWith(
       mcpUpload,
@@ -335,7 +335,7 @@ describe('isolated MCP image resolver decisions', () => {
       vi.mocked(mcpImageUploadComplete).mockResolvedValue(true)
       prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
         uploaded
-      } as never)
+      })
       await expect(complete(null, { id: 'image' }, context)).resolves.toBe(true)
       expect(prismaMock.cloudflareImage.findUniqueOrThrow).toHaveBeenCalledWith(
         { where: { id: 'image', userId: 'owner' } }

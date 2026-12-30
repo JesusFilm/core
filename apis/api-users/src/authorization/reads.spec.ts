@@ -147,7 +147,7 @@ describe('MCP connection credential verification', () => {
     }
     const find = vi.fn().mockResolvedValue(token)
     const identity = mockDeep<Identity>()
-    db.userAIAgent.findUnique.mockResolvedValue(connection as never)
+    db.userAIAgent.findUnique.mockResolvedValue(connection)
     vi.mocked(databaseTime).mockResolvedValue(now)
     const authority = createReadAuthority(config, db, identity, {
       AccessToken: { find }
@@ -247,8 +247,8 @@ describe('current connection activity eligibility', () => {
       firebaseCreatedAt: 'created',
       expiresAt: new Date(now.getTime() + 60000)
     }
-    db.userAIAgent.findUnique.mockResolvedValue(connection as never)
-    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never)
+    db.userAIAgent.findUnique.mockResolvedValue(connection)
+    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection)
     db.$transaction.mockImplementation(async (callback) =>
       (callback as (tx: Database) => Promise<unknown>)(db)
     )
@@ -405,7 +405,7 @@ describe('versioned dynamic exchange', () => {
     db.readExecutor.findUniqueOrThrow.mockResolvedValue({
       executor: 'mcp',
       fencedAt: null
-    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+    }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     db.$transaction.mockImplementation(async (callback) =>
       (callback as (tx: Database) => Promise<unknown>)(db)
     )
@@ -635,7 +635,7 @@ describe('versioned dynamic exchange', () => {
         executorId: claims.executorId,
         executor: 'mcp',
         gates: [{ id: 'operations:admission', generation: 1 }]
-      } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+      }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       vi.mocked(lockGates).mockImplementationOnce(async () => {
         if (change === 'mode') connection.mode = 'view'
         if (change === 'revoked') connection.revokedAt = now
@@ -758,8 +758,8 @@ describe('ordinary Media file upload authority', () => {
     db.$transaction.mockImplementation(async (callback) =>
       (callback as (tx: Database) => Promise<unknown>)(db)
     )
-    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never)
-    db.readPermit.findUniqueOrThrow.mockResolvedValue(permit as never)
+    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection)
+    db.readPermit.findUniqueOrThrow.mockResolvedValue(permit)
     db.readExecutor.findUniqueOrThrow.mockImplementation(
       ({ where }) =>
         Promise.resolve({
@@ -828,7 +828,7 @@ describe('ordinary Media file upload authority', () => {
           f.db.readExecutor.findUniqueOrThrow.mockResolvedValue({
             executor: 'mcp',
             fencedAt: new Date()
-          } as never)
+          })
         if (denial === 'request') f.claims.requestHash = '0'.repeat(64)
         if (denial === 'gate')
           vi.mocked(lockGates).mockRejectedValue(

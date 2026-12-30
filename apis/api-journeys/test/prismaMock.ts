@@ -18,7 +18,7 @@ beforeEach(() => {
   prismaMock.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
   prismaMock.journey.findUniqueOrThrow.mockResolvedValue({
     teamId: 'fixture-team'
-  } as never)
+  })
 })
 
 export const prismaMock = prisma as DeepMockProxy<PrismaClient>

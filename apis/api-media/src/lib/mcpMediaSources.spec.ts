@@ -47,13 +47,13 @@ function fixture() {
   vi.mocked(postJson).mockResolvedValue({ generation: 4 })
   journeys.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  } as never)
+  })
   journeys.journey.findFirst.mockResolvedValue({
     teamId: 'team',
     status: 'published',
     revision: { revision: 1n },
     team: { userTeams: [] }
-  } as never)
+  })
   const config: MediaSourcesConfig = {
     issuer: 'https://auth.example',
     audience: 'https://gateway.example/mcp/reads',
@@ -159,7 +159,7 @@ describe('media source owner', () => {
             ]
           }
         ]
-      } as never)
+      })
       for (const provenance of [
         'library',
         'upload',
@@ -178,7 +178,7 @@ describe('media source owner', () => {
                   journeyId:
                     provenance === 'other-journey' ? 'other' : 'journey'
                 }
-        } as never)
+        })
         f.media.mcpMediaJob.findFirst.mockResolvedValue(
           provenance === 'generated' ? ({ id: 'generation' } as never) : null
         )
@@ -265,7 +265,7 @@ describe('media source owner', () => {
         mcpUpload: uploaded
           ? { connectionId: 'connection', journeyId: 'journey' }
           : null
-      } as never)
+      })
       const response = await f.post({
         request,
         sources: [{ source: 'mux', videoId: 'video' }],
@@ -439,10 +439,10 @@ describe('media source owner', () => {
     const jobId = 'mcp-11111111-1111-4111-8111-111111111111'
     f.media.cloudflareImage.findFirst
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'generated-image' } as never)
+      .mockResolvedValueOnce({ id: 'generated-image' })
     f.media.mcpMediaJob.findFirst.mockResolvedValue({
       providerId: 'generated-image'
-    } as never)
+    })
     const response = await f.invoke({ source: 'upload', jobId })
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
@@ -515,7 +515,7 @@ describe('media source owner', () => {
     f.media.videoVariant.findFirst.mockResolvedValue({
       videoId: 'exact',
       languageId: '496'
-    } as never)
+    })
     const response = await f.search({
       source: 'internal',
       watchUrl: 'https://www.jesusfilm.org/watch/series.html/clip.html'
@@ -616,7 +616,7 @@ describe('media source owner', () => {
               }
             : {})
         }
-      } as never)
+      })
       const response = await f.invoke({ source: 'upload', jobId: id })
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({
@@ -697,7 +697,7 @@ describe('media source owner', () => {
         name: 'Uploaded',
         subtitles: [],
         mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
-      } as never)
+      })
       f.providers.catalog.mockResolvedValue(undefined)
       f.media.mcpMediaJob.findFirst.mockResolvedValue(null)
       const response = await f.invoke(
@@ -740,7 +740,7 @@ describe('media source owner', () => {
                   binding === 'other-connection' ? 'other' : 'connection',
                 journeyId: binding === 'other-journey' ? 'other' : 'journey'
               }
-      } as never)
+      })
       expect((await f.invoke({ source: 'mux', videoId: 'video' })).status).toBe(
         403
       )
@@ -757,7 +757,7 @@ describe('media source owner', () => {
     const f = fixture()
     f.media.cloudflareImage.findFirst.mockResolvedValue({
       id: 'asset'
-    } as never)
+    })
     const response = await f.invoke({ source: 'library', id: 'asset' }, true)
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
@@ -785,7 +785,7 @@ describe('media source owner', () => {
       const f = fixture()
       f.media.cloudflareImage.findFirst.mockResolvedValue({
         id: 'asset'
-      } as never)
+      })
       if (kind === 'view') f.claims.mode = 'view'
       if (kind === 'disabled')
         f.journeys.journey.findFirst.mockResolvedValue(null)

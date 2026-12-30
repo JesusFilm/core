@@ -33,7 +33,7 @@ function fixture() {
     mcpUpload: {}
   }
   vi.mocked(cloudflareUploadProvider).mockReturnValue(provider as never)
-  prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue(image as never)
+  prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue(image)
   vi.mocked(uploadBindingMatches).mockReturnValue(true)
   provider.status.mockResolvedValue('processing')
   return { context, image }
@@ -102,8 +102,8 @@ describe('isolated image upload status decisions', () => {
       httpStatus: 415
     }
     prismaMock.cloudflareImage.findUniqueOrThrow
-      .mockResolvedValueOnce(image as never)
-      .mockResolvedValue({ ...image, mcpUpload: { failure } } as never)
+      .mockResolvedValueOnce(image)
+      .mockResolvedValue({ ...image, mcpUpload: { failure } })
     const expected = {
       extensions: {
         code: 'MEDIA_UPLOAD_FAILED',
@@ -169,7 +169,7 @@ function evidenceFixture() {
       payloadHash: 'original-hash'
     }
   }
-  prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue(image as never)
+  prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue(image)
   vi.mocked(uploadBindingMatches).mockReturnValue(true)
   const status = vi.fn(async () => 'ready')
   vi.mocked(cloudflareUploadProvider).mockReturnValue({ status } as never)

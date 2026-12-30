@@ -126,7 +126,7 @@ function fixture() {
     aiEditingGeneration: 1n,
     userJourneys: [],
     team: { userTeams: [{ userId: 'alice', role: 'member' }] }
-  } as never)
+  })
   db.journeyProfile.findMany.mockResolvedValue([{ userId: 'alice' }] as never)
   vi.mocked(postJson).mockResolvedValue({
     connectionIds: ['connection', 'second']

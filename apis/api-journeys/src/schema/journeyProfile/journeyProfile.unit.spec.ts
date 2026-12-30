@@ -47,7 +47,7 @@ describe('isolated account banner preference', () => {
         userId: context.user.id,
         aiSetupBannerDismissed: dismissed
       }
-      prismaMock.journeyProfile.findUnique.mockResolvedValue(profile as never)
+      prismaMock.journeyProfile.findUnique.mockResolvedValue(profile)
       await expect(
         read({ select: { aiSetupBannerDismissed: true } }, null, {}, context)
       ).resolves.toEqual(profile)
@@ -70,7 +70,7 @@ describe('isolated account banner preference', () => {
   it('updates only the profile looked up for the current account', async () => {
     prismaMock.journeyProfile.findUnique.mockResolvedValue({
       id: 'owned-profile'
-    } as never)
+    })
     await update({}, null, { input: { aiSetupBannerDismissed: true } }, context)
     expect(prismaMock.journeyProfile.findUnique).toHaveBeenCalledWith({
       where: { userId: context.user.id }

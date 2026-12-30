@@ -291,7 +291,7 @@ describe('mux/video', () => {
         })
         journeysPrismaMock.userTeam.findUnique.mockResolvedValue({
           id: 'userTeamId'
-        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         ;(prismaMock.muxVideo.findMany as Mock).mockResolvedValue([])
 
         await authClient({
@@ -777,7 +777,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -803,7 +803,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -1018,7 +1018,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -1047,7 +1047,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -1136,7 +1136,7 @@ describe('mux/video', () => {
           uploadId: 'original-upload',
           assetId: 'original-asset',
           mcpUpload: { connectionId: 'connection' }
-        } as unknown as MuxVideo)
+        })
         vi.mocked(retainUploadObservation).mockRejectedValueOnce(
           new Error('Evidence unavailable')
         )
@@ -1509,7 +1509,7 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
     journeysPrismaMock.journey.findUnique.mockResolvedValue({
       teamId: 'team',
       team: { userTeams: [{ id: 'membership' }] }
-    } as never)
+    })
     vi.mocked(createVideoByDirectUpload).mockResolvedValue({
       id: 'upload',
       uploadUrl: 'https://storage.googleapis.com/capability'
@@ -1517,7 +1517,7 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
     prismaMock.muxVideo.update.mockResolvedValue({
       id,
       uploadUrl: 'https://storage.googleapis.com/capability'
-    } as never)
+    })
     expect(
       await f.request(
         'mutation { createMuxVideoUploadByFile(journeyId:"journey",name:"one.mp4") { id uploadUrl } }'
@@ -1552,7 +1552,7 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
         playbackId: null,
         duration: 0
       }
-      prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(record as never)
+      prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(record)
       prismaMock.muxVideo.update.mockImplementation(
         ({ data }) => Promise.resolve(Object.assign(record, data)) as never
       )

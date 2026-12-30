@@ -27,7 +27,7 @@ function fixture() {
   db.mcpEditEffect.findMany
     .mockResolvedValue([])
     .mockResolvedValueOnce([intent] as never)
-  db.mcpEditEffect.findUnique.mockResolvedValue(intent as never)
+  db.mcpEditEffect.findUnique.mockResolvedValue(intent)
   return { db, queue }
 }
 
@@ -141,7 +141,7 @@ describe('durable published delivery', () => {
     db.mcpEditEffect.findUnique.mockResolvedValue({
       ...intent,
       status: 'failed'
-    } as never)
+    })
     await retryPublicRevalidation(db, queue, 'intent')
     expect(job.remove).toHaveBeenCalledOnce()
     expect(db.mcpEditEffect.updateMany).toHaveBeenLastCalledWith({
@@ -160,14 +160,14 @@ describe('durable published delivery', () => {
     db.mcpEditEffect.findUnique.mockResolvedValue({
       ...intent,
       status: 'delivered'
-    } as never)
+    })
     await expect(retryPublicRevalidation(db, queue, 'intent')).rejects.toThrow(
       'NOT_RETRYABLE'
     )
     db.mcpEditEffect.findUnique.mockResolvedValue({
       ...intent,
       status: 'failed'
-    } as never)
+    })
     const job = mockDeep<Job>()
     job.getState.mockResolvedValue('active')
     queue.getJob.mockResolvedValue(job)

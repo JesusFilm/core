@@ -55,7 +55,7 @@ function fixture() {
     return Promise.resolve(receipt) as never
   })
   db.mcpMediaExecution.findUniqueOrThrow.mockImplementation(
-    ({ where }) => Promise.resolve(receipts.get(where.id!)) as never
+    ({ where }) => Promise.resolve(receipts.get(where.id)) as never
   )
   db.mcpMediaExecution.findMany.mockImplementation(
     ({ where, take } = {}) =>
@@ -71,7 +71,7 @@ function fixture() {
       ) as never
   )
   db.mcpMediaExecution.update.mockImplementation(({ where, data }) => {
-    const receipt = receipts.get(where.id!)!
+    const receipt = receipts.get(where.id)!
     Object.assign(receipt, data)
     return Promise.resolve(receipt) as never
   })
@@ -138,7 +138,7 @@ function fixture() {
     kind: 'image_upload',
     resourceId: 'mcp-original',
     payloadHash: 'original-hash'
-  } as never)
+  })
   const executor = createUploadExecutor(config, db)
   return {
     db,

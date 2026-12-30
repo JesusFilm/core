@@ -97,16 +97,16 @@ export function mockMediaAllocations(media: DeepMockProxy<PrismaClient>) {
   media.mcpMediaAllocation.findUnique.mockImplementation(
     ({ where }) =>
       Promise.resolve(
-        allocations.get(identity(where.connectionId_key!)) ?? null
+        allocations.get(identity(where.connectionId_key)) ?? null
       ) as never
   )
   media.mcpMediaAllocation.findUniqueOrThrow.mockImplementation(({ where }) => {
-    const allocation = allocations.get(identity(where.connectionId_key!))
+    const allocation = allocations.get(identity(where.connectionId_key))
     if (!allocation) throw new Error('Missing allocation')
     return Promise.resolve(allocation) as never
   })
   media.mcpMediaAllocation.update.mockImplementation(({ where, data }) => {
-    const allocation = allocations.get(identity(where.connectionId_key!))!
+    const allocation = allocations.get(identity(where.connectionId_key))!
     Object.assign(allocation, data)
     return Promise.resolve(structuredClone(allocation)) as never
   })
@@ -193,17 +193,17 @@ export function mockLegacyUploads(media: DeepMockProxy<PrismaClient>) {
   )
   media.mcpMediaLegacyUpload.findUnique.mockImplementation(
     ({ where }) =>
-      Promise.resolve(rows.get(identity(where.kind_id!)) ?? null) as never
+      Promise.resolve(rows.get(identity(where.kind_id)) ?? null) as never
   )
   media.mcpMediaLegacyUpload.findUniqueOrThrow.mockImplementation(
     ({ where }) => {
-      const row = rows.get(identity(where.kind_id!))
+      const row = rows.get(identity(where.kind_id))
       if (!row) throw new Error('Missing legacy row')
       return Promise.resolve(structuredClone(row)) as never
     }
   )
   media.mcpMediaLegacyUpload.update.mockImplementation(({ where, data }) => {
-    const row = rows.get(identity(where.kind_id!))!
+    const row = rows.get(identity(where.kind_id))!
     Object.assign(row, data)
     return Promise.resolve(structuredClone(row)) as never
   })

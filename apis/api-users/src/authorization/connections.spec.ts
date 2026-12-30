@@ -96,7 +96,7 @@ function fixture(at = now) {
       openid: { scope: 'journeys:read' },
       resources: { [config.AUTH_AUDIENCE]: 'journeys:read' }
     }
-  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: Database) => Promise<unknown>)(db)
   )
@@ -242,7 +242,7 @@ describe('connection names', () => {
     )
     db.userAIAgent.findUniqueOrThrow.mockImplementation(
       ({ where }) =>
-        Promise.resolve(rows.find(({ id }) => id === where.id)!) as ReturnType<
+        Promise.resolve(rows.find(({ id }) => id === where.id)) as ReturnType<
           Database['userAIAgent']['findUniqueOrThrow']
         >
     )
@@ -410,7 +410,7 @@ describe('connection names', () => {
     const { request, db } = fixture()
     db.connectionChange.findFirst.mockResolvedValueOnce({
       status: 'pending'
-    } as never)
+    })
     await expect(request('name', { operation: 'reset' })).rejects.toMatchObject(
       { status: 409 }
     )
@@ -664,7 +664,7 @@ describe('personal dynamic connection management', () => {
       mode: 'edit',
       journeyIds: [],
       consumedAt: null
-    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+    }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     eligibility.mockRejectedValue(new Error('Profile no longer eligible'))
     await expect(request('access-approve', { reviewToken })).rejects.toThrow(
       'Profile no longer eligible'
@@ -960,7 +960,7 @@ describe('owner connection visibility', () => {
     db.userAIAgent.findUniqueOrThrow.mockImplementation(
       (query) =>
         Promise.resolve(
-          rows.find((row) => row.id === query.where.id)!
+          rows.find((row) => row.id === query.where.id)
         ) as ReturnType<typeof db.userAIAgent.findUniqueOrThrow>
     )
     const list = async (after?: string) =>
@@ -1027,7 +1027,7 @@ describe('owner connection visibility', () => {
       id: 'change',
       kind: 'access',
       status: 'pending'
-    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+    }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     expect(
       (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
         .body
@@ -1141,7 +1141,7 @@ describe('active edit connection hint', () => {
     }))
     db.userAIAgent.findMany.mockResolvedValue(rows)
     db.connectionChange.findMany.mockResolvedValue(
-      rows.slice(0, 100).map(({ id }) => ({ connectionId: id })) as never
+      rows.slice(0, 100).map(({ id }) => ({ connectionId: id }))
     )
     expect(await lookup()).toEqual({ body: { hasActiveEditConnection: true } })
     expect(db.userAIAgent.findMany.mock.calls[0][0]).not.toHaveProperty('take')

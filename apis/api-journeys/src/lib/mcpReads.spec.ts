@@ -113,7 +113,7 @@ describe.each(['read', 'edit'] as const)('%s execution recovery', (owner) => {
         Promise.resolve(rows.find(({ id }) => id === where.id) ?? null) as never
     )
     store.updateMany.mockImplementation(({ where, data }) => {
-      Object.assign(rows.find(({ id }) => id === where?.id)!, data)
+      Object.assign(rows.find(({ id }) => id === where?.id), data)
       return Promise.resolve({ count: 1 }) as never
     })
     store.update.mockImplementation(({ where, data }) => {
@@ -310,18 +310,18 @@ function fixture(media = false, languageId = '529') {
     ] as never)
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  } as never)
+  })
   db.block.findMany.mockResolvedValue([])
   db.mcpReadExecution.findUniqueOrThrow.mockResolvedValue({
     status: 'prepared'
-  } as never)
+  })
   db.mcpReadExecution.findMany.mockResolvedValue([])
   db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
     id: 'connection',
     actorId: 'alice',
     clientId: 'client',
     retiredAt: null
-  } as never)
+  })
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: PrismaClient) => Promise<unknown>)(db)
   )
@@ -557,7 +557,7 @@ describe('in-flight read activity', () => {
 
   it('returns a first read without an edit namespace when the final activity delete fails', async () => {
     const { db, journey, invoke, operations } = fixture()
-    db.journey.findUnique.mockResolvedValue(journey as never)
+    db.journey.findUnique.mockResolvedValue(journey)
     db.mcpJourneyActivityOperation.deleteMany.mockRejectedValueOnce(
       new Error('Final activity delete unavailable')
     )
@@ -584,7 +584,7 @@ describe('in-flight read activity', () => {
     'returns an authorized read when the advisory %s fails',
     async (failure) => {
       const { db, journey, invoke, operations } = fixture()
-      db.journey.findUnique.mockResolvedValue(journey as never)
+      db.journey.findUnique.mockResolvedValue(journey)
       if (failure === 'lookup')
         db.journey.findUnique.mockRejectedValue(
           new Error('Activity lookup unavailable')
@@ -646,7 +646,7 @@ describe('in-flight read activity', () => {
           'fetch',
           vi.fn(async () => Response.json({ data: { results: [] } }))
         )
-      db.journey.findUnique.mockResolvedValue(journey as never)
+      db.journey.findUnique.mockResolvedValue(journey)
       db.journeyProfile.findMany.mockResolvedValue([
         { userId: 'alice' }
       ] as never)
@@ -985,7 +985,7 @@ describe('dynamic private owner release', () => {
       executorId: 'current',
       status: 'prepared',
       reportedAt: null
-    } as never)
+    })
     db.mcpReadExecution.findMany.mockImplementation(({ where } = {}) => {
       expect(where).toEqual({ reportedAt: null, id: permitId })
       return Promise.resolve(
@@ -1126,8 +1126,8 @@ describe('dynamic private owner release', () => {
       status: 'settled',
       reportedAt: null
     }
-    db.mcpReadExecution.findUnique.mockResolvedValue(row as never)
-    db.mcpEditExecution.findUnique.mockResolvedValue(row as never)
+    db.mcpReadExecution.findUnique.mockResolvedValue(row)
+    db.mcpEditExecution.findUnique.mockResolvedValue(row)
     db.mcpEditExecution.findMany.mockResolvedValue([])
     db.mcpEditNamespace.findMany.mockResolvedValue([])
     db.$queryRaw.mockResolvedValue([{ time: now }])
@@ -1222,8 +1222,8 @@ describe('dynamic private owner release', () => {
     db.mcpEditNamespace.findMany.mockResolvedValue([])
     const pages = () =>
       db.mcpEditNamespace.findMany
-        .mockResolvedValueOnce(namespaces.slice(0, 100) as never)
-        .mockResolvedValueOnce(namespaces.slice(100) as never)
+        .mockResolvedValueOnce(namespaces.slice(0, 100))
+        .mockResolvedValueOnce(namespaces.slice(100))
     let failPage = true
     let failAcknowledgement = true
     vi.mocked(postJson).mockImplementation(async (url, body) => {
@@ -1353,7 +1353,7 @@ describe('dynamic private owner release', () => {
         displayTitle: null,
         seoTitle: null,
         chatButtons: []
-      } as never)
+      })
       const schema = buildSchema(`
         type LanguageName { value: String!, languageId: ID!, primary: Boolean! }
         type Language { id: ID!, name(languageId: ID, primary: Boolean): [LanguageName!]! }
@@ -1419,7 +1419,7 @@ describe('dynamic private owner release', () => {
     db.journey.findUniqueOrThrow.mockResolvedValue({
       languageId: '21028',
       chatButtons: []
-    } as never)
+    })
     vi.mocked(graphqlRequest).mockResolvedValue({
       language: { id: '529', name: [{ value: 'English', primary: true }] }
     })
@@ -1449,7 +1449,7 @@ describe('dynamic private owner release', () => {
     db.journey.findUniqueOrThrow.mockResolvedValue({
       languageId: '529',
       chatButtons: Array.from({ length: 101 }, () => ({}))
-    } as never)
+    })
     const request = readRequest.parse({
       tool: 'journey_read',
       input: { journeyId: 'journey', view: 'settings' }
@@ -1466,7 +1466,7 @@ describe('dynamic private owner release', () => {
     db.mcpReadExecution.findUnique.mockResolvedValue({
       status: 'settled',
       failureCode: 'LIMIT_EXCEEDED'
-    } as never)
+    })
     expect(
       (await invoke(request, identity, 'output', fingerprint(failure))).status
     ).toBe(200)
@@ -1823,7 +1823,7 @@ describe('dynamic private owner release', () => {
         db.mcpReadExecution.findUnique.mockResolvedValue({
           status: 'settled',
           failureCode: code
-        } as never)
+        })
         expect(
           (await invoke(request, identity, 'output', fingerprint(failure)))
             .status

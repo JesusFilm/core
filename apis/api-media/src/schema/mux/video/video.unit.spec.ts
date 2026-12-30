@@ -319,7 +319,7 @@ describe('isolated MCP video resolver decisions', () => {
       prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue({
         assetId: null,
         uploadId: 'upload'
-      } as never)
+      })
       vi.mocked(getUpload).mockResolvedValue({ status } as never)
       await expect(
         read({}, null, { id: 'video', userGenerated: false }, context)
@@ -416,7 +416,7 @@ describe('isolated MCP video resolver decisions', () => {
     prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue({
       assetId: 'asset',
       readyToStream: false
-    } as never)
+    })
     vi.mocked(getVideo).mockResolvedValue(asset as never)
     await expect(
       read({}, null, { id: 'video' }, context)
@@ -426,7 +426,7 @@ describe('isolated MCP video resolver decisions', () => {
 
   it('persists a playable asset and rechecks authorization before returning it', async () => {
     const video = { id: 'video', assetId: 'asset', readyToStream: false }
-    prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(video as never)
+    prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(video)
     vi.mocked(getVideo).mockResolvedValue({
       status: 'ready',
       duration: 3.2,
@@ -435,7 +435,7 @@ describe('isolated MCP video resolver decisions', () => {
     prismaMock.muxVideo.update.mockResolvedValue({
       ...video,
       readyToStream: true
-    } as never)
+    })
     await expect(
       read({}, null, { id: 'video' }, context)
     ).resolves.toMatchObject({ readyToStream: true })

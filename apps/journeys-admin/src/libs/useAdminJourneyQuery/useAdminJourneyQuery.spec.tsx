@@ -140,11 +140,13 @@ vi.mock('../apolloClient', () => ({
 vi.mock('../apolloClient/apolloClient', () => ({
   getEditorSnapshotLink: vi.fn()
 }))
+
 beforeEach(() => {
   vi.mocked(beginMutationActivityRead).mockReturnValue({
     release: () => undefined
   })
 })
+
 const initialJourney: GetAdminJourney['journey'] = {
   ...defaultJourney,
   template: false,

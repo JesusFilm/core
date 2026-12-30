@@ -74,7 +74,7 @@ function legacyFixture(
   }
   const ordinary =
     kind === 'image_upload' ? prismaMock.cloudflareImage : prismaMock.muxVideo
-  ordinary.findUnique.mockResolvedValue(record as never)
+  ordinary.findUnique.mockResolvedValue(record)
   if (tombstoneOnly) {
     legacy.set(JSON.stringify([kind, record.id]), {
       ...record,

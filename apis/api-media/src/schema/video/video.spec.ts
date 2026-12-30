@@ -799,7 +799,7 @@ describe('video', () => {
       // variant
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
 
       const data = await client({
         document: VIDEOS_QUERY
@@ -980,7 +980,7 @@ describe('video', () => {
       // variant
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
 
       const data = await client({
         document: VIDEOS_QUERY,
@@ -1181,7 +1181,7 @@ describe('video', () => {
       // variant - test the precedence logic
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
 
       const data = await client({
         document: VIDEOS_QUERY,
@@ -1824,7 +1824,7 @@ describe('video', () => {
       prismaMock.video.findUniqueOrThrow.mockResolvedValue(videos[0])
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
 
       const nonAdminClient = getClient({
         headers: {
@@ -1855,7 +1855,7 @@ describe('video', () => {
       prismaMock.video.findUniqueOrThrow.mockResolvedValue(videos[0])
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
 
       await client({
         document: VIDEOS_QUERY,
@@ -2277,7 +2277,7 @@ describe('video', () => {
       // variant
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
       prismaMock.userMediaRole.findUnique.mockResolvedValueOnce({
         id: 'userId',
         userId: 'userId',
@@ -2454,7 +2454,7 @@ describe('video', () => {
       // variant
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
-      } as unknown as VideoVariant)
+      })
       const data = await authClient({
         document: ADMIN_VIDEOS_QUERY,
         variables: {
@@ -2880,7 +2880,7 @@ describe('video', () => {
           childIds: [],
           availableLanguages: [],
           originId: 'originId'
-        } as unknown as Video)
+        })
         const result = await authClient({
           document: CREATE_VIDEO_MUTATION,
           variables: {
@@ -2992,7 +2992,7 @@ describe('video', () => {
           availableLanguages: [],
           originId: 'originId',
           publishedAt: new Date()
-        } as unknown as Video)
+        })
 
         await authClient({
           document: CREATE_VIDEO_MUTATION,
@@ -3044,7 +3044,7 @@ describe('video', () => {
           availableLanguages: [],
           originId: 'originId',
           publishedAt: null
-        } as unknown as Video)
+        })
 
         await authClient({
           document: CREATE_VIDEO_MUTATION,
@@ -3096,7 +3096,7 @@ describe('video', () => {
           childIds: ['child1'],
           availableLanguages: [],
           originId: 'originId'
-        } as unknown as Video)
+        })
 
         await authClient({
           document: CREATE_VIDEO_MUTATION,
@@ -3175,7 +3175,7 @@ describe('video', () => {
           childIds: [],
           availableLanguages: [],
           originId: null
-        } as unknown as Video)
+        })
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
           variables: {
@@ -3286,7 +3286,7 @@ describe('video', () => {
         } as any)
         prismaMock.video.update.mockResolvedValue({
           id: 'id'
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3322,7 +3322,7 @@ describe('video', () => {
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           restrictTranslations: true
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3361,7 +3361,7 @@ describe('video', () => {
           slug: 'slug',
           restrictTranslations: true,
           variants: []
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3410,11 +3410,11 @@ describe('video', () => {
           slug: 'slug',
           restrictTranslations: false,
           variants: []
-        } as unknown as Video)
+        })
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           restrictTranslations: true
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3455,7 +3455,7 @@ describe('video', () => {
           slug: 'slug',
           restrictTranslations: false,
           variants: []
-        } as unknown as Video)
+        })
         prismaMock.video.findMany.mockResolvedValue([])
         prismaMock.video.update.mockRejectedValue(
           new Prisma.PrismaClientKnownRequestError('No Video found', {
@@ -3515,7 +3515,7 @@ describe('video', () => {
           label: VideoLabel.series,
           childIds: ['child1', 'child2'],
           children: [{ id: 'child1' }, { id: 'child2' }]
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3560,7 +3560,7 @@ describe('video', () => {
           label: VideoLabel.series,
           childIds: ['child1'],
           children: [{ id: 'child1' }]
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3613,7 +3613,7 @@ describe('video', () => {
           label: VideoLabel.series,
           childIds: ['child2'],
           children: [{ id: 'child2' }]
-        } as unknown as Video)
+        })
         // One affected child still has a published Variant, so the
         // affectedChildIds reconciliation loop actually reaches
         // requestVideoVariantReconciliation.
@@ -3663,7 +3663,7 @@ describe('video', () => {
           label: VideoLabel.series,
           childIds: ['child1'],
           children: [{ id: 'child1' }]
-        } as unknown as Video)
+        })
         // The removed child ('child2') uniquely provided 'lang-1' — the
         // recomputed value no longer includes it.
         mockedUpdateVideoAvailableLanguages.mockResolvedValueOnce({
@@ -3709,7 +3709,7 @@ describe('video', () => {
           label: VideoLabel.series,
           childIds: ['child1'],
           children: [{ id: 'child1' }]
-        } as unknown as Video)
+        })
         mockedUpdateVideoAvailableLanguages.mockRejectedValueOnce(
           new Error('recompute failed')
         )
@@ -3740,7 +3740,7 @@ describe('video', () => {
           label: VideoLabel.series,
           childIds: ['child1'],
           children: [{ id: 'child1' }]
-        } as unknown as Video)
+        })
         // The removed child was redundant — the remaining child still
         // provides the same language, so the recompute doesn't change
         // anything.
@@ -3776,7 +3776,7 @@ describe('video', () => {
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3817,7 +3817,7 @@ describe('video', () => {
           label: VideoLabel.collection,
           childIds: ['added', 'kept'],
           children: [{ id: 'added' }, { id: 'kept' }]
-        } as unknown as Video)
+        })
         prismaMock.videoVariant.findMany.mockResolvedValue([])
 
         await authClient({
@@ -3862,7 +3862,7 @@ describe('video', () => {
           label: VideoLabel.collection,
           childIds: ['child2', 'child1'],
           children: [{ id: 'child2' }, { id: 'child1' }]
-        } as unknown as Video)
+        })
 
         await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3898,7 +3898,7 @@ describe('video', () => {
           id: 'id',
           published: true,
           publishedAt: new Date()
-        } as unknown as Video)
+        })
 
         await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3948,7 +3948,7 @@ describe('video', () => {
           id: 'id',
           published: true,
           publishedAt: existingPublishedAt
-        } as unknown as Video)
+        })
 
         await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -3990,7 +3990,7 @@ describe('video', () => {
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           label: VideoLabel.episode
-        } as unknown as Video)
+        })
 
         await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -4052,7 +4052,7 @@ describe('video', () => {
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'new-slug'
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -4141,7 +4141,7 @@ describe('video', () => {
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'same-slug'
-        } as unknown as Video)
+        })
 
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -4194,7 +4194,7 @@ describe('video', () => {
           id: 'id',
           slug: 'old-slug',
           noIndex: true
-        } as unknown as Video)
+        })
 
         await authClient({
           document: VIDEO_UPDATE_MUTATION,
@@ -4239,7 +4239,7 @@ describe('video', () => {
         prismaMock.video.update.mockResolvedValue({
           id: 'child-id',
           published: true
-        } as unknown as Video)
+        })
         mockedFindContainerParentIds.mockResolvedValueOnce(['parent-id'])
 
         await authClient({
@@ -5268,7 +5268,7 @@ describe('video', () => {
       prismaMock.video.update.mockResolvedValue({
         id: 'id',
         ...validationValues
-      } as unknown as Video)
+      })
 
       const result = await authClient({
         document: VIDEO_VALIDATION_UPDATE_MUTATION,
@@ -5290,7 +5290,7 @@ describe('video', () => {
       prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
       prismaMock.video.update.mockResolvedValue({
         id: 'id'
-      } as unknown as Video)
+      })
 
       await authClient({
         document: VIDEO_VALIDATION_UPDATE_MUTATION,
@@ -5313,7 +5313,7 @@ describe('video', () => {
       prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
       prismaMock.video.update.mockResolvedValue({
         id: 'id'
-      } as unknown as Video)
+      })
 
       await authClient({
         document: VIDEO_VALIDATION_UPDATE_MUTATION,
@@ -5392,7 +5392,7 @@ describe('video', () => {
         gospelStartSeconds: 120,
         gospelEndSeconds: null,
         variants: []
-      } as unknown as Video)
+      })
 
       const result = await authClient({
         document: VIDEO_VALIDATION_UPDATE_MUTATION,
@@ -5411,7 +5411,7 @@ describe('video', () => {
         id: 'id',
         gospelStartSeconds: 60,
         gospelEndSeconds: 60
-      } as unknown as Video)
+      })
 
       const result = await authClient({
         document: VIDEO_VALIDATION_UPDATE_MUTATION,
@@ -5531,7 +5531,7 @@ describe('video', () => {
         prismaMock.video.findUniqueOrThrow.mockResolvedValue(mockVideo)
         prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
           id: 'spanishVariantId'
-        } as unknown as VideoVariant)
+        })
 
         const data = await client({ document: VIDEO_WITH_VARIANT })
 
@@ -5582,10 +5582,10 @@ describe('video', () => {
         prismaMock.videoVariant.findUnique
           .mockResolvedValueOnce({
             id: 'variant-lang1'
-          } as unknown as VideoVariant)
+          })
           .mockResolvedValueOnce({
             id: 'variant-lang2'
-          } as unknown as VideoVariant)
+          })
 
         const data = await client({ document: VIDEO_BATCH })
 
@@ -5641,7 +5641,7 @@ describe('video', () => {
         prismaMock.video.findUniqueOrThrow.mockResolvedValue(mockVideo)
         prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
           id: 'defaultVariantId'
-        } as unknown as VideoVariant)
+        })
 
         await client({ document: VIDEO_NULL_LANG })
 

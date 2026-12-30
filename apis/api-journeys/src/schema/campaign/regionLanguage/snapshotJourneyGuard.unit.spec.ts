@@ -91,15 +91,15 @@ describe('Share Language snapshot Journey guards', () => {
         { journeyId: journey.id }
       )
     )
-    vi.mocked(resolveJourneyId).mockResolvedValue(journey as never)
+    vi.mocked(resolveJourneyId).mockResolvedValue(journey)
     prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
       journeyId: journey.id
-    } as never)
+    })
     prismaMock.campaignRegionLanguage.update.mockResolvedValue({
       id: 'eurRegionId-529',
       journeyId: journey.id,
       journey
-    } as never)
+    })
   })
 
   it.each(['journey-b', null])(
@@ -117,15 +117,15 @@ describe('Share Language snapshot Journey guards', () => {
         ...journey,
         id: 'journey-b',
         title: 'Old Journey B title'
-      } as never)
+      })
       prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
         journeyId: 'journey-b'
-      } as never)
+      })
       prismaMock.campaignRegionLanguage.update.mockResolvedValue({
         id: 'eurRegionId-529',
         journeyId: 'journey-b',
         journey: { ...journey, id: 'journey-b', title: 'Old Journey B title' }
-      } as never)
+      })
 
       await expect(
         refresh(
@@ -151,7 +151,7 @@ describe('Share Language snapshot Journey guards', () => {
     async ({ journeyId, code }) => {
       prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
         journeyId
-      } as never)
+      })
 
       await expect(
         refresh({}, null, { id: 'eurRegionId-529' }, context)
@@ -185,7 +185,7 @@ describe('Share Language snapshot Journey guards', () => {
       async (journeyId) => {
         prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
           journeyId
-        } as never)
+        })
         await expect(
           mutate(
             {},
@@ -262,16 +262,16 @@ describe('Share Language previewed URL Journey guard', () => {
         { journeyId: null }
       )
     )
-    vi.mocked(resolveShareLanguageJourney).mockResolvedValue(journey as never)
+    vi.mocked(resolveShareLanguageJourney).mockResolvedValue(journey)
     prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
       journeyId: journey.id,
       qrCode: { toJourneyId: journey.id }
-    } as never)
+    })
     prismaMock.campaignRegionLanguage.update.mockResolvedValue({
       id: 'eurRegionId-529',
       journeyId: journey.id,
       journey
-    } as never)
+    })
   })
 
   it.each([null, 'previous-journey', 'journey-b'])(
@@ -280,17 +280,17 @@ describe('Share Language previewed URL Journey guard', () => {
       prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
         journeyId: currentJourneyId,
         qrCode: { toJourneyId: 'journey-b' }
-      } as never)
+      })
       vi.mocked(resolveShareLanguageJourney).mockResolvedValue({
         ...journey,
         id: 'journey-b',
         title: 'Old Journey B title'
-      } as never)
+      })
       prismaMock.campaignRegionLanguage.update.mockResolvedValue({
         id: 'eurRegionId-529',
         journeyId: 'journey-b',
         journey: { ...journey, id: 'journey-b', title: 'Old Journey B title' }
-      } as never)
+      })
       await expect(
         update(
           {},

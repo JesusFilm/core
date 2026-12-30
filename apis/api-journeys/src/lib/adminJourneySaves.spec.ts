@@ -175,14 +175,14 @@ describe('ordinary Admin committed saves', () => {
         updatedAt: new Date(0),
         exportOrder: 1,
         action: { url: 'same', contactAction: 'call' }
-      } as never)
+      })
       .mockResolvedValueOnce({
         journeyId: 'direct',
         settings: { nested: { x: 1 }, color: 'red' },
         updatedAt: new Date(1),
         exportOrder: 2,
         action: { url: 'same', contactAction: null }
-      } as never)
+      })
     await action('no-op', () =>
       saveAdminContent(
         tx,
@@ -206,8 +206,8 @@ describe('ordinary Admin committed saves', () => {
   ])('excludes journey management field %s', async (field) => {
     const { tx, state, action } = fixture()
     tx.journey.findUnique
-      .mockResolvedValueOnce({ title: 'same', [field]: 'before' } as never)
-      .mockResolvedValueOnce({ title: 'same', [field]: 'after' } as never)
+      .mockResolvedValueOnce({ title: 'same', [field]: 'before' })
+      .mockResolvedValueOnce({ title: 'same', [field]: 'after' })
     await action('management', () =>
       saveAdminContent(
         tx,
@@ -228,8 +228,8 @@ describe('ordinary Admin committed saves', () => {
   ])('includes journey content field %s', async (field) => {
     const { tx, state, action } = fixture()
     tx.journey.findUnique
-      .mockResolvedValueOnce({ [field]: 'before' } as never)
-      .mockResolvedValueOnce({ [field]: 'after' } as never)
+      .mockResolvedValueOnce({ [field]: 'before' })
+      .mockResolvedValueOnce({ [field]: 'after' })
     await action('content', () =>
       saveAdminContent(
         tx,
@@ -251,12 +251,12 @@ describe('ordinary Admin committed saves', () => {
           journeyId: 'direct',
           link: 'before',
           headerFont: 'before'
-        } as never)
+        })
         .mockResolvedValueOnce({
           journeyId: 'direct',
           link: 'after',
           headerFont: 'after'
-        } as never)
+        })
       await action('presentation', () =>
         saveAdminContent(
           tx,
@@ -315,11 +315,11 @@ describe('ordinary Admin committed saves', () => {
       .mockResolvedValueOnce({
         journeyId: 'old-destination',
         url: 'before'
-      } as never)
+      })
       .mockResolvedValueOnce({
         journeyId: 'new-destination',
         url: 'after'
-      } as never)
+      })
     await action('link', () =>
       saveAdminContent(
         tx,
@@ -346,11 +346,11 @@ describe('ordinary Admin committed saves', () => {
     tx.action.findUniqueOrThrow.mockResolvedValue({
       parentBlockId: 'button',
       url: 'new'
-    } as never)
+    })
     tx.action.findUnique.mockResolvedValue({
       parentBlockId: 'button',
       url: 'new'
-    } as never)
+    })
     await action('first', () => upsertAdminAction(tx, 'direct', args))
     await action('second', () => upsertAdminAction(tx, 'direct', args))
     expect(state.events).toEqual([
@@ -365,12 +365,12 @@ describe('ordinary Admin committed saves', () => {
         parentBlockId: 'button',
         url: 'same',
         parentStepId: 'before'
-      } as never)
+      })
       .mockResolvedValueOnce({
         parentBlockId: 'button',
         url: 'same',
         parentStepId: 'after'
-      } as never)
+      })
     await action('step', () =>
       saveAdminContent(
         tx,
@@ -382,11 +382,11 @@ describe('ordinary Admin committed saves', () => {
       .mockResolvedValueOnce({
         phone: '+1234567890',
         contactAction: 'call'
-      } as never)
+      })
       .mockResolvedValueOnce({
         phone: '+1234567890',
         contactAction: null
-      } as never)
+      })
     await action('phone', () =>
       saveAdminContent(
         tx,
@@ -402,10 +402,10 @@ describe('ordinary Admin committed saves', () => {
     async (changed) => {
       const { tx, state, action } = fixture()
       tx.block.findUnique
-        .mockResolvedValueOnce({ content: 'before' } as never)
+        .mockResolvedValueOnce({ content: 'before' })
         .mockResolvedValueOnce({
           content: changed ? 'after' : 'before'
-        } as never)
+        })
       const save = action('owner', () =>
         saveAdminContent(
           tx,

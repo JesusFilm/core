@@ -69,7 +69,7 @@ function fixture() {
     )
   )
   tx.block.findUniqueOrThrow.mockImplementation(({ where }) =>
-    resolved(blocks.find(({ id }) => id === where.id)!)
+    resolved(blocks.find(({ id }) => id === where.id))
   )
   tx.block.update.mockImplementation(({ where, data }) => {
     const block = blocks.find(({ id }) => id === where.id)!
@@ -200,7 +200,7 @@ describe('Journey edit planning', () => {
       ...emptyBlock('journey', 'VideoBlock', 'video'),
       parentBlockId: 'card',
       parentOrder: 1
-    } as unknown as (typeof blocks)[number])
+    })
     const creation = await planJourneyEdit(tx, journey, {
       commands: [
         { type: 'typography_set', blockId: 'text', content: 'Updated' }
@@ -261,7 +261,7 @@ describe('Journey edit planning', () => {
       ...emptyBlock('journey', 'VideoBlock', 'video'),
       parentBlockId: 'card',
       parentOrder: 0
-    } as unknown as (typeof blocks)[number])
+    })
     const before = structuredClone(blocks)
     tx.block.update.mockClear()
 
@@ -515,7 +515,7 @@ describe('Journey edit planning', () => {
           ...emptyAction(id),
           parentStepId: 'step',
           ...fields
-        } as unknown as Prisma.ActionGetPayload<Record<string, never>>)
+        })
       }
       const commands: EditInput['commands'] = []
       for (let i = 0; i < 3; i++) {

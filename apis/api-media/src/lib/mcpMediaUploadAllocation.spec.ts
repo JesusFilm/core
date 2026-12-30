@@ -72,15 +72,15 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
   journeysPrismaMock.journey.findUnique.mockResolvedValue({
     teamId: 'team',
     team: { userTeams: [{ id: 'membership' }] }
-  } as never)
+  })
   const delegate =
     kind === 'image_upload' ? prismaMock.cloudflareImage : prismaMock.muxVideo
   for (const delegate of [prismaMock.cloudflareImage, prismaMock.muxVideo]) {
     delegate.findUnique.mockImplementation(
-      ({ where }) => Promise.resolve(records.get(where.id!) ?? null) as never
+      ({ where }) => Promise.resolve(records.get(where.id) ?? null) as never
     )
     delegate.findUniqueOrThrow.mockImplementation(({ where }) => {
-      const record = records.get(where.id!)
+      const record = records.get(where.id)
       if (!record) throw new Error('Missing reservation')
       return Promise.resolve(record) as never
     })
@@ -96,7 +96,7 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
       return Promise.resolve(record) as never
     })
     delegate.update.mockImplementation(({ where, data }) => {
-      const record = records.get(where.id!)
+      const record = records.get(where.id)
       const uploadId =
         where.AND && !Array.isArray(where.AND) && 'uploadId' in where.AND
           ? where.AND.uploadId
@@ -274,7 +274,7 @@ describe('Media upload allocation lifecycle', () => {
         expect(mediaTransactionScope.getStore()).toBe(prismaMock)
         expect(f.allocations.size).toBe(1)
         const record = { uploadUrl: null, ...data }
-        f.records.set(data.id!, record)
+        f.records.set(data.id, record)
         return Promise.resolve(record) as never
       })
       f.provider.mockImplementationOnce(async (id) => {
@@ -911,8 +911,8 @@ describe('Media upload allocation lifecycle', () => {
     async ({ kind, change }) => {
       const f = fixture(kind)
       f.delegate.update.mockImplementationOnce(({ where }) => {
-        const record = f.records.get(where.id!)!
-        if (change === 'deleted') f.records.delete(where.id!)
+        const record = f.records.get(where.id)!
+        if (change === 'deleted') f.records.delete(where.id)
         else if (change === 'owner') record.userId = 'other'
         else if (change === 'team') record.teamId = 'other'
         else {

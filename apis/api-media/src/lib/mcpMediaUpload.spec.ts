@@ -60,14 +60,14 @@ function fixture() {
   vi.mocked(postJson).mockResolvedValue({ allowed: true })
   journeysPrismaMock.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  } as never)
+  })
   journeysPrismaMock.journey.findFirst.mockResolvedValue({
     teamId: 'team'
-  } as never)
+  })
   journeysPrismaMock.journey.findUnique.mockResolvedValue({
     teamId: 'team',
     team: { userTeams: [{ id: 'membership' }] }
-  } as never)
+  })
   const images = new Map<string, Record<string, unknown>>(),
     videos = new Map<string, Record<string, unknown>>()
   for (const [delegate, records] of [
@@ -75,7 +75,7 @@ function fixture() {
     [prismaMock.muxVideo, videos]
   ] as const) {
     delegate.findUnique.mockImplementation(
-      (args) => Promise.resolve(records.get(args.where.id!) ?? null) as never
+      (args) => Promise.resolve(records.get(args.where.id) ?? null) as never
     )
     delegate.create.mockImplementation((args) => {
       const record = { uploadUrl: null, ...args.data }
@@ -200,7 +200,7 @@ describe('file upload authorization and ordinary record reservations', () => {
     journeysPrismaMock.journey.findUnique.mockResolvedValue({
       teamId: 'team',
       team: { userTeams: [] }
-    } as never)
+    })
     const reserved = await reserveMcpUpload(await f.invoke(start()))
     expect(f.images.get(reserved.id)?.teamId).toBeNull()
   })
@@ -237,7 +237,7 @@ describe('file upload authorization and ordinary record reservations', () => {
       expect(prismaMock.mcpMediaAllocation.createMany).not.toHaveBeenCalled()
       journeysPrismaMock.journey.findFirst.mockResolvedValue({
         teamId: 'another-team'
-      } as never)
+      })
       const authorized = await f.invoke(input, {
         journeyIds: ['another-journey']
       })

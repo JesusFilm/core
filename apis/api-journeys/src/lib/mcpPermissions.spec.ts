@@ -196,7 +196,7 @@ function fixture() {
     teamId: 'team',
     role: 'member',
     team: { id: 'team', userTeams: [{ userId: 'manager', role: 'manager' }] }
-  } as unknown as Awaited<ReturnType<PrismaClient['userTeam']['findUnique']>>)
+  })
   let status = 'ready'
   let failReports = false
   const requests: Array<{ action: string; body: Record<string, unknown> }> = []
@@ -1243,7 +1243,7 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     f.setPending()
     await expect(
       f.coordinator.runAnonymousCleanup({
@@ -1303,7 +1303,7 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     f.setPending()
     await expect(
       f.coordinator.runAnonymousCleanup({
@@ -1360,7 +1360,7 @@ describe('cooperative permission mutations', () => {
     const scoped = transactionScopedJourneyClient({
       journey: { update: rootUpdate },
       $transaction: rootTransaction
-    } as unknown as PrismaClient)
+    })
     const tx = {
       journey: { update: nestedUpdate }
     } as unknown as Prisma.TransactionClient
@@ -1436,9 +1436,7 @@ describe('cooperative permission mutations', () => {
     const f = fixture()
     f.raw.userTeamInvite.findMany
       .mockResolvedValueOnce([])
-      .mockResolvedValue([{ teamId: 'new-team' }] as unknown as Awaited<
-        ReturnType<PrismaClient['userTeamInvite']['findMany']>
-      >)
+      .mockResolvedValue([{ teamId: 'new-team' }])
     await expect(
       f.coordinator.run('userTeamInviteAcceptAll', {}, context, f.writes)
     ).resolves.toEqual([])
@@ -1490,7 +1488,7 @@ describe('cooperative permission mutations', () => {
     const f = fixture()
     f.raw.userTeam.findMany.mockResolvedValue([
       { teamId: 'own-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['userTeam']['findMany']>>)
+    ])
     f.raw.journey.findMany.mockResolvedValue([
       {
         id: 'victim-journey',
@@ -1498,7 +1496,7 @@ describe('cooperative permission mutations', () => {
         userJourneys: [{ userId: 'victim', role: 'owner' }],
         team: { id: 'victim-team', userTeams: [] }
       }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     await expect(
       f.coordinator.run(
         'journeyTransferFromAnonymous',
@@ -1516,7 +1514,7 @@ describe('cooperative permission mutations', () => {
     const f = fixture()
     f.raw.userTeam.findMany.mockResolvedValue([
       { teamId: 'own-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['userTeam']['findMany']>>)
+    ])
     f.raw.journey.findMany.mockResolvedValue([
       {
         id: 'old-journey',
@@ -1524,7 +1522,7 @@ describe('cooperative permission mutations', () => {
         userJourneys: [{ userId: 'anonymous-owner', role: 'owner' }],
         team: { id: 'old-team', userTeams: [] }
       }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     vi.mocked(usersDb.user.findFirst).mockResolvedValue({
       email: null
     } as Awaited<ReturnType<typeof usersDb.user.findFirst>>)
@@ -1551,17 +1549,17 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     f.raw.qrCode.findMany.mockResolvedValue([
       { shortLinkId: 'short-link' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['qrCode']['findMany']>>)
+    ])
     f.raw.block.findMany.mockResolvedValue([
       {
         source: 'mux',
         videoId: 'video',
         src: 'https://imagedelivery.net/hash/image/public'
       }
-    ] as unknown as Awaited<ReturnType<PrismaClient['block']['findMany']>>)
+    ])
     vi.mocked(enqueueShortLinkDeletes).mockImplementation(
       async (_ids, retryOnFailure) => {
         if (retryOnFailure) throw new Error('Shortlink service unavailable')
@@ -1647,7 +1645,7 @@ describe('cooperative permission mutations', () => {
         userJourneys: [{ userId: 'manager', role: 'editor' }],
         team: { id: 'jfp-team', userTeams: [] }
       }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     await expect(
       f.coordinator.run(
         'journeyTemplate',
@@ -1668,12 +1666,12 @@ describe('cooperative permission mutations', () => {
       announceSecondLock = resolve
     })
     let locks = 0
-    f.raw.$executeRaw.mockImplementation((async () => {
+    f.raw.$executeRaw.mockImplementation(async () => {
       if (locks++ === 0) return 0
       announceSecondLock()
       await first
       return 0
-    }) as unknown as typeof f.raw.$executeRaw)
+    })
     const first = f.coordinator.run(
       'userTeamDelete',
       { id: 'membership' },
@@ -1712,7 +1710,7 @@ describe('cooperative permission mutations', () => {
     ).toBe(false)
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     await f.coordinator.runAnonymousCleanup({
       kind: 'journey',
       id: 'old-journey',
@@ -1754,7 +1752,7 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     f.setPending()
     const args = {
       kind: 'journey' as const,
@@ -1798,7 +1796,7 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.userTeam.findMany.mockResolvedValue([
       { teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['userTeam']['findMany']>>)
+    ])
     f.raw.journey.count.mockResolvedValue(0)
     f.raw.userTeam.deleteMany.mockResolvedValue({ count: 1 })
     f.raw.team.deleteMany.mockResolvedValue({ count: 1 })
@@ -1856,7 +1854,7 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     const args = {
       kind: 'journey' as const,
       id: 'old-journey',
@@ -1896,7 +1894,7 @@ describe('cooperative permission mutations', () => {
     })
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
-    ] as unknown as Awaited<ReturnType<PrismaClient['journey']['findMany']>>)
+    ])
     f.setPending()
     await expect(
       f.coordinator.runAnonymousCleanup({
@@ -1932,20 +1930,20 @@ describe('durable human AI editing requests', () => {
     f.raw.journey.findMany.mockResolvedValue([journey])
     f.raw.journey.findUnique.mockResolvedValue(journey)
     let revision = 4n
-    f.raw.journeyRevision.findUnique.mockImplementation((() =>
+    f.raw.journeyRevision.findUnique.mockImplementation(() =>
       prismaResult({
         journeyId: journey.id,
         revision,
         lastTransactionId: null
-      })) as unknown as typeof f.raw.journeyRevision.findUnique)
-    f.raw.journey.update.mockImplementation((({
+      }))
+    f.raw.journey.update.mockImplementation(({
       data
     }: Prisma.JourneyUpdateArgs) => {
       journey.aiEditingEnabled = data.aiEditingEnabled as boolean
       journey.aiEditingGeneration++
       revision++
       return prismaResult(journey)
-    }) as unknown as typeof f.raw.journey.update)
+    })
     const args = {
       id: journey.id,
       enabled: false,

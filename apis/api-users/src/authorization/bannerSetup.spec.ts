@@ -54,7 +54,7 @@ function fixture() {
     }
   }
   db.userAIAgent.findMany.mockResolvedValue([connection] as never)
-  db.userAIAgent.findUnique.mockResolvedValue(connection as never)
+  db.userAIAgent.findUnique.mockResolvedValue(connection)
   db.oAuthArtifact.findUnique.mockResolvedValue(record)
   db.oAuthArtifact.upsert.mockResolvedValue(record)
   db.oAuthArtifact.updateMany.mockResolvedValue({ count: 1 })
@@ -153,7 +153,7 @@ describe('banner-started connection completion', () => {
     f.record.payload.connections = [
       { id: 'new-connection', grantId: 'old-grant', mode: 'view', active: true }
     ]
-    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' } as never)
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' })
     expect(await f.service.complete(evidence, attemptId)).toMatchObject({
       completed: true
     })
@@ -171,7 +171,7 @@ describe('banner-started connection completion', () => {
       f.record.payload.connections = [
         { id: 'new-connection', grantId: 'fresh-grant', mode, active: true }
       ]
-      f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' } as never)
+      f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' })
       expect(await f.service.complete(evidence, attemptId)).toEqual({
         completed: false
       })
@@ -183,7 +183,7 @@ describe('banner-started connection completion', () => {
     f.record.payload.connections = [
       { id: 'new-connection', grantId: 'old-grant', mode: 'edit', active: true }
     ]
-    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' } as never)
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' })
     expect(await f.service.complete(evidence, attemptId)).toEqual({
       completed: false
     })
@@ -202,7 +202,7 @@ describe('banner-started connection completion', () => {
     if (failure === 'other-account') f.record.payload.userId = 'bob'
     if (failure === 'recreated-account') f.record.payload.createdAt = 'old'
     if (failure === 'future') f.record.payload.startedAt = now.getTime() + 1
-    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' } as never)
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' })
     expect(await f.service.complete(evidence, attemptId)).toEqual({
       completed: false
     })
@@ -225,10 +225,10 @@ describe('banner-started connection completion', () => {
     if (failure === 'change-pending')
       f.db.connectionChange.findFirst.mockResolvedValue({
         id: 'pending'
-      } as never)
+      })
     if (failure === 'other-account') f.connection.userId = 'bob'
     if (failure === 'other-environment') f.connection.environment = 'stage'
-    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' } as never)
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' })
     expect(await f.service.complete(evidence, attemptId)).toEqual({
       completed: false
     })
@@ -246,7 +246,7 @@ describe('banner-started connection completion', () => {
 
   it('allows only one acknowledgement across concurrent Admin resumes', async () => {
     const f = fixture()
-    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' } as never)
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ id: 'receipt' })
     f.db.oAuthArtifact.updateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValue({ count: 0 })

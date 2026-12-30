@@ -48,17 +48,13 @@ function idsFromArgs(args: SeedVideoFindManyArgs): string[] {
 function asFindManyResult(
   rows: unknown
 ): ReturnType<typeof prismaMock.video.findMany> {
-  return Promise.resolve(rows) as unknown as ReturnType<
-    typeof prismaMock.video.findMany
-  >
+  return Promise.resolve(rows)
 }
 
 function asUpdateResult(
   row: unknown
 ): ReturnType<typeof prismaMock.video.update> {
-  return Promise.resolve(row) as unknown as ReturnType<
-    typeof prismaMock.video.update
-  >
+  return Promise.resolve(row)
 }
 
 function asTransactionResult(

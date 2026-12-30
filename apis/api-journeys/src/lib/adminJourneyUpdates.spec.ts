@@ -35,7 +35,7 @@ function fixture(unrelatedMemberCount = 0) {
         { userId: 'alice', role: UserTeamRole.member }
       ]
     }
-  } as never)
+  })
   db.userRole.findUnique.mockResolvedValue(null)
   db.journeyRevision.findUnique.mockResolvedValue({
     journeyId: 'journey',
@@ -128,10 +128,10 @@ describe('authorized Admin revision delivery', () => {
       team: access.teamRole
         ? { userTeams: [{ userId: 'alice', role: access.teamRole }] }
         : null
-    } as never)
+    })
     db.userRole.findUnique.mockResolvedValue({
       roles: access.roles ?? []
-    } as never)
+    })
 
     await expect(
       readAdminJourneyUpdate(db, 'journey', 'alice')
@@ -154,8 +154,8 @@ describe('authorized Admin revision delivery', () => {
         { userId: 'alice', role: UserJourneyRole.inviteRequested }
       ],
       team: null
-    } as never)
-    db.userRole.findUnique.mockResolvedValue({ roles } as never)
+    })
+    db.userRole.findUnique.mockResolvedValue({ roles })
 
     await expect(
       readAdminJourneyUpdate(db, 'journey', 'alice')
@@ -186,7 +186,7 @@ describe('authorized Admin revision delivery', () => {
         template: false,
         userJourneys: [{ userId: 'bob', role: UserJourneyRole.owner }],
         team: { userTeams: [{ userId: 'bob', role: UserTeamRole.manager }] }
-      } as never)
+      })
       return true
     })
 
@@ -205,10 +205,10 @@ describe('authorized Admin revision delivery', () => {
       template: true,
       userJourneys: [],
       team: null
-    } as never)
-    db.userRole.findUnique.mockResolvedValue({ roles: ['publisher'] } as never)
+    })
+    db.userRole.findUnique.mockResolvedValue({ roles: ['publisher'] })
     vi.mocked(readJourneyActivity).mockImplementationOnce(async () => {
-      db.userRole.findUnique.mockResolvedValue({ roles: [] } as never)
+      db.userRole.findUnique.mockResolvedValue({ roles: [] })
       return true
     })
 
