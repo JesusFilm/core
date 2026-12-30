@@ -402,9 +402,11 @@ describe('media job owner with controlled database and authority', () => {
       ...receipt!,
       jobId: 'other'
     })
-    await expect(f.service.observeForOutput(context, request)).rejects.toThrow(
-      'ACCESS_DENIED_OR_NOT_FOUND'
-    )
+    expect((await f.service.observeForOutput(context, request)).data).toEqual({
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    })
     f.deny()
     await expect(f.service.observeForOutput(context, request)).rejects.toThrow(
       'ACCESS_DENIED_OR_NOT_FOUND'
@@ -413,6 +415,75 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.generation.status).toHaveBeenCalledTimes(polls)
     expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledOnce()
   })
+
+  it.each(['start', 'other cancellation'])(
+    'rechecks a conflict with a %s key without changing the job or repeating cancellation',
+    async (collision) => {
+      const f = fixture()
+      const cancellations = new Map<string, McpMediaCancellation>()
+      f.media.mcpMediaCancellation.findUnique.mockImplementation(({ where }) =>
+        resolved(cancellations.get(where.connectionId_key!.key) ?? null)
+      )
+      f.media.mcpMediaCancellation.create.mockImplementation(({ data }) => {
+        cancellations.set(data.key, data as McpMediaCancellation)
+        return resolved(data)
+      })
+      const firstId = await f.start('image_generation')
+      let jobId = firstId
+      let key = 'generate'
+      if (collision === 'other cancellation') {
+        await f.service.cancel(context, firstId, 'cancel')
+        key = 'cancel'
+        jobId = await f.admit()
+        await f.service.resume(context, jobId)
+      }
+      const request = {
+        tool: 'journey_media_cancel' as const,
+        input: { journeyId: 'journey', jobId, idempotencyKey: key }
+      }
+      const before = await f.service.result(context, jobId)
+      const effects = f.media.mcpMediaJob.update.mock.calls.length
+      const receipts = f.media.mcpMediaCancellation.create.mock.calls.length
+      const dispatches = f.generation.dispatch.mock.calls.length
+      for (let retry = 0; retry < 2; retry++) {
+        await expect(f.service.cancel(context, jobId, key)).rejects.toThrow(
+          'IDEMPOTENCY_KEY_REUSED'
+        )
+        const output = await f.service.observeForOutput(context, request)
+        expect(output.data).toEqual({
+          contractVersion: '1',
+          kind: 'read_failure',
+          code: 'IDEMPOTENCY_KEY_REUSED'
+        })
+        expect(f.receipts.get(output.permitId)?.status).toBe('output')
+        await f.service.closeOutput(output.permitId)
+      }
+      expect(await f.service.result(context, jobId)).toEqual(before)
+      expect(f.media.mcpMediaJob.update).toHaveBeenCalledTimes(effects)
+      expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(
+        receipts
+      )
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(dispatches)
+      f.deny()
+      await expect(
+        f.service.observeForOutput(context, request)
+      ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      f.restore()
+      f.journeys.journey.findFirst.mockResolvedValue(null)
+      await expect(
+        f.service.observeForOutput(context, request)
+      ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      f.journeys.journey.findFirst.mockResolvedValue({
+        teamId: 'team',
+        status: 'published',
+        aiEditingGeneration: 1n
+      } as never)
+      f.jobs.get(jobId)!.connectionId = 'other-connection'
+      await expect(
+        f.service.observeForOutput(context, request)
+      ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    }
+  )
 
   it.each(['expired', 'fresh', 'retired'] as const)(
     'clears %s cancellation results only once and preserves their permanent keys',

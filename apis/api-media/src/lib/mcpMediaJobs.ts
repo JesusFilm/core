@@ -22,7 +22,8 @@ import {
   type ReadCredential,
   type ReadRequest,
   fingerprint,
-  postJson
+  postJson,
+  readFailure
 } from '@core/yoga/mcp/readContract'
 
 import {
@@ -662,7 +663,25 @@ export function createMediaJobs(
               }
             }
           })
-          if (!receipt || receipt.jobId !== jobId) denied()
+          if (!receipt || receipt.jobId !== jobId) {
+            if (
+              !receipt &&
+              !(await startKeyExists(
+                tx,
+                context,
+                receiptRequest.input.idempotencyKey
+              ))
+            )
+              denied()
+            return {
+              data: readFailure.parse({
+                contractVersion: '1',
+                kind: 'read_failure',
+                code: 'IDEMPOTENCY_KEY_REUSED'
+              }),
+              permitId
+            }
+          }
           cancellation =
             !receipt.outcome || receipt.resultExpiresAt <= now
               ? { code: 'RESULT_EXPIRED' }
@@ -1006,6 +1025,19 @@ export function createMediaJobs(
       await finishActivity()
     }
   }
+  async function startKeyExists(
+    tx: Transaction,
+    context: JobContext,
+    key: string
+  ) {
+    const where = {
+      connectionId_key: { connectionId: context.connectionId, key }
+    }
+    return !!(
+      (await tx.mcpMediaAllocation.findUnique({ where })) ||
+      (await tx.mcpMediaJob.findUnique({ where }))
+    )
+  }
   async function cancel(context: JobContext, jobId: string, key: string) {
     const job = await own(jobId, context)
     return authorized(
@@ -1031,18 +1063,7 @@ export function createMediaJobs(
             return { code: 'RESULT_EXPIRED' }
           return prior.outcome
         }
-        if (
-          (await tx.mcpMediaAllocation.findUnique({
-            where: {
-              connectionId_key: { connectionId: context.connectionId, key }
-            }
-          })) ||
-          (await tx.mcpMediaJob.findUnique({
-            where: {
-              connectionId_key: { connectionId: context.connectionId, key }
-            }
-          }))
-        )
+        if (await startKeyExists(tx, context, key))
           throw new Error('IDEMPOTENCY_KEY_REUSED')
         const job = await lockJob(tx, jobId)
         await accept()

@@ -2053,21 +2053,38 @@ describe('versioned owning-service results', () => {
   })
 
   it.each(
-    ['REVISION_CONFLICT', 'LIMIT_EXCEEDED', 'IDEMPOTENCY_KEY_REUSED'].flatMap(
-      (code) => ['allowed', 'revoked'].map((access) => ({ code, access }))
+    [
+      ...['REVISION_CONFLICT', 'LIMIT_EXCEEDED', 'IDEMPOTENCY_KEY_REUSED'].map(
+        (code) => ({ code, tool: 'journey_media_start' as const })
+      ),
+      { code: 'IDEMPOTENCY_KEY_REUSED', tool: 'journey_media_cancel' as const }
+    ].flatMap(({ code, tool }) =>
+      ['json', 'sse'].flatMap((format) =>
+        ['allowed', 'revoked'].map((access) => ({ code, tool, format, access }))
+      )
     )
   )(
-    'counts read failure $code as protected output with $access access',
-    async ({ code, access }) => {
-      const request = {
-        tool: 'journey_media_start' as const,
-        input: {
-          journeyId: 'journey',
-          kind: 'image_generation' as const,
-          idempotencyKey: 'conflict',
-          prompt: 'A synthetic landscape'
-        }
-      }
+    'counts $tool failure $code as protected $format output with $access access',
+    async ({ code, tool, format, access }) => {
+      const request: ReadRequest =
+        tool === 'journey_media_cancel'
+          ? {
+              tool,
+              input: {
+                journeyId: 'journey',
+                jobId: randomUUID(),
+                idempotencyKey: 'conflict'
+              }
+            }
+          : {
+              tool,
+              input: {
+                journeyId: 'journey',
+                kind: 'image_generation',
+                idempotencyKey: 'conflict',
+                prompt: 'A synthetic landscape'
+              }
+            }
       const failure = { contractVersion: '1', kind: 'read_failure', code }
       fetchMock.mockResolvedValueOnce(Response.json({ data: failure }))
       const reads = session()
@@ -2080,7 +2097,18 @@ describe('versioned owning-service results', () => {
               { status: 403 }
             )
       )
-      const output = reads.authorizeOutput(Buffer.from(JSON.stringify(failure)))
+      const payload = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        result: { isError: true, structuredContent: failure }
+      })
+      const buffer = Buffer.from(
+        format === 'json' ? payload : `event: message\ndata: ${payload}\n\n`
+      )
+      const output = reads.authorizeOutput(
+        buffer,
+        format === 'json' ? 'application/json' : 'text/event-stream'
+      )
       if (access === 'allowed') await expect(output).resolves.toBeDefined()
       else await expect(output).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
       expect(
@@ -2090,6 +2118,7 @@ describe('versioned owning-service results', () => {
         dataHash: fingerprint(failure),
         stage: 'output'
       })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
     }
   )
 

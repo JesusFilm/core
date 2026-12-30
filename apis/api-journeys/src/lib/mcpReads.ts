@@ -625,9 +625,20 @@ export function createJourneyReadHandler(
                 (witness.failureCode === 'IDEMPOTENCY_KEY_REUSED' ||
                   (dataRequest.tool === 'journey_media_start' &&
                     witness.failureCode === 'LIMIT_EXCEEDED')))) &&
-            (dataRequest.tool !== 'journey_media_start' ||
+            ((dataRequest.tool !== 'journey_media_start' &&
+              dataRequest.tool !== 'journey_media_cancel') ||
               !config.editsEnabled ||
               !canSignalJourneyActivity(allowed[0], claims.subject))
+          )
+            throw new Error('Access denied')
+          if (
+            dataRequest.tool === 'journey_media_cancel' &&
+            ((mediaFailure.success &&
+              mediaFailure.data.code !== 'IDEMPOTENCY_KEY_REUSED') ||
+              (witness?.status === 'settled' &&
+                witness.failureCode &&
+                (!mediaFailure.success ||
+                  mediaFailure.data.code !== witness.failureCode)))
           )
             throw new Error('Access denied')
           let data: ReadResult
