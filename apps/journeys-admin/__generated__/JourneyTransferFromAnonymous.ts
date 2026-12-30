@@ -18,4 +18,5 @@ export interface JourneyTransferFromAnonymous {
 
 export interface JourneyTransferFromAnonymousVariables {
   journeyId: string;
+  guestToken?: string | null;
 }

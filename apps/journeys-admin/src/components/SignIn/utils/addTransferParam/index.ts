@@ -1,1 +1,0 @@
-export { addTransferParam } from './addTransferParam'

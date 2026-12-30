@@ -8,6 +8,7 @@ import {
 import { type MockedFunction } from 'vitest'
 
 import { getFirebaseAuth } from '../../../libs/auth'
+import { setPendingGuestToken } from '../../../libs/pendingGuestJourney'
 
 import { PasswordPage } from './PasswordPage'
 
@@ -30,6 +31,7 @@ vi.mock('../../../libs/auth', () => ({
 
 vi.mock('../../../libs/pendingGuestJourney', () => ({
   getPendingGuestJourney: vi.fn(() => null),
+  setPendingGuestToken: vi.fn().mockResolvedValue(undefined),
   clearPendingGuestJourney: vi.fn()
 }))
 
@@ -215,6 +217,10 @@ describe('PasswordPage', () => {
     await waitFor(() => {
       expect(mockSignInWithEmailAndPassword).toHaveBeenCalled()
     })
+    expect(setPendingGuestToken).toHaveBeenCalledWith(anonymousUser)
+    expect(
+      vi.mocked(setPendingGuestToken).mock.invocationCallOrder[0]
+    ).toBeLessThan(mockFirebaseSignOut.mock.invocationCallOrder[0])
 
     mockGetFirebaseAuth.mockImplementation(
       () => ({ currentUser: null }) as ReturnType<typeof getFirebaseAuth>

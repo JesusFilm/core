@@ -1,26 +1,16 @@
-import {
-  CombinedGraphQLErrors,
-  NormalizedCacheObject,
-  gql
-} from '@apollo/client'
-import { useMutation } from '@apollo/client/react'
+import { CombinedGraphQLErrors, NormalizedCacheObject } from '@apollo/client'
+import { useQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
 import Typography from '@mui/material/Typography'
 import { GetServerSidePropsContext } from 'next'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { NextSeo } from 'next-seo'
-import {
-  Component,
-  ErrorInfo,
-  ReactElement,
-  ReactNode,
-  useEffect,
-  useRef
-} from 'react'
+import { Component, ErrorInfo, ReactElement, ReactNode, useEffect } from 'react'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
-import { GET_JOURNEY, useJourneyQuery } from '@core/journeys/ui/useJourneyQuery'
+import { GET_JOURNEY } from '@core/journeys/ui/useJourneyQuery'
 
 import {
   GetJourney,
@@ -38,18 +28,13 @@ import {
   toUser
 } from '../../../src/libs/auth/getAuthTokens'
 import { initAndAuthApp } from '../../../src/libs/initAndAuthApp'
-import {
-  clearPendingGuestJourney,
-  getPendingGuestJourney
-} from '../../../src/libs/pendingGuestJourney'
+import { useGuestJourneyTransfer } from '../../../src/libs/pendingGuestJourney'
 
-const JOURNEY_TRANSFER_FROM_ANONYMOUS = gql`
-  mutation JourneyTransferFromAnonymous($journeyId: ID!) {
-    journeyTransferFromAnonymous(journeyId: $journeyId) {
-      id
-    }
-  }
-`
+const JOURNEY_NOT_FOUND_URL = `/templates?error=${JOURNEY_NOT_FOUND_ERROR}`
+
+function isJourneyNotFound(error: unknown): boolean {
+  return error instanceof Error && error.message === 'journey not found'
+}
 
 interface DiagnosticBoundaryState {
   hasError: boolean
@@ -118,15 +103,21 @@ function CustomizePage() {
   const { t } = useTranslation('apps-journeys-admin')
   const { user } = useAuth()
   const isGuest = user == null || user.email == null
-  const { data, loading, error } = useJourneyQuery({
-    id: router.query.journeyId as string,
-    idType: IdType.databaseId,
-    options: {
-      skipRoutingFilter: true
+  const journeyId = router.query.journeyId as string
+  const isJourneyReady = useGuestJourneyTransfer(journeyId)
+  const { data, error } = useQuery<GetJourney, GetJourneyVariables>(
+    GET_JOURNEY,
+    {
+      variables: {
+        id: journeyId,
+        idType: IdType.databaseId,
+        options: {
+          skipRoutingFilter: true
+        }
+      },
+      skip: !isJourneyReady
     }
-  })
-  const [transferJourney] = useMutation(JOURNEY_TRANSFER_FROM_ANONYMOUS)
-  const transferAttempted = useRef<string | null>(null)
+  )
 
   useEffect(() => {
     if (error == null) return
@@ -141,27 +132,19 @@ function CustomizePage() {
         ? error.errors.map((e) => e.message)
         : undefined
     })
+    if (isJourneyNotFound(error)) void router.replace(JOURNEY_NOT_FOUND_URL)
   }, [error, router])
 
-  useEffect(() => {
-    const journeyId = data?.journey?.id
-    if (journeyId == null) return
-    if (user == null || user.isAnonymous === true) return
-
-    const pending = getPendingGuestJourney()
-    if (pending == null || pending.journeyId !== journeyId) return
-    if (transferAttempted.current === journeyId) return
-
-    transferAttempted.current = journeyId
-    void transferJourney({ variables: { journeyId } })
-      .then(() => {
-        clearPendingGuestJourney()
-      })
-      .catch((err) => {
-        transferAttempted.current = null
-        console.error('[journeyTransfer] client-side transfer failed', err)
-      })
-  }, [data?.journey?.id, user, transferJourney])
+  function renderContent(): ReactElement {
+    if (data?.journey != null) return <MultiStepForm />
+    if (error != null && !isJourneyNotFound(error))
+      return <DiagnosticFallback />
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', p: 10 }}>
+        <CircularProgress aria-label={t('Loading')} />
+      </Box>
+    )
+  }
 
   return (
     <>
@@ -181,8 +164,8 @@ function CustomizePage() {
             renderMode: 'customize'
           }}
         >
-          <DiagnosticErrorBoundary key={router.query.journeyId as string}>
-            <MultiStepForm />
+          <DiagnosticErrorBoundary key={journeyId}>
+            {renderContent()}
           </DiagnosticErrorBoundary>
         </JourneyProvider>
       </PageWrapper>
@@ -247,19 +230,6 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
     }
   }
 
-  if (ctx.query.transfer === 'true') {
-    try {
-      await apolloClient.mutate({
-        mutation: JOURNEY_TRANSFER_FROM_ANONYMOUS,
-        variables: { journeyId: journeyId.toString() }
-      })
-    } catch (transferError) {
-      logDiagnosticError('journeyTransfer', transferError, ctx, {
-        journeyId: journeyId?.toString()
-      })
-    }
-  }
-
   try {
     await apolloClient.query<GetJourney, GetJourneyVariables>({
       query: GET_JOURNEY,
@@ -272,20 +242,16 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
       }
     })
   } catch (error) {
-    if (error.message === 'journey not found') {
-      return {
-        redirect: {
-          destination: `/templates?error=${JOURNEY_NOT_FOUND_ERROR}`,
-          permanent: false
-        }
-      }
+    // The server doesn't know about a guest or the journey they are bringing
+    // to an account. The browser does, so it decides if this one is missing.
+    if (!isJourneyNotFound(error)) {
+      logDiagnosticError('journeyQuery', error, ctx, {
+        journeyId: journeyId?.toString(),
+        hasUser: user != null,
+        isAnonymous: user?.isAnonymous
+      })
+      throw error
     }
-    logDiagnosticError('journeyQuery', error, ctx, {
-      journeyId: journeyId?.toString(),
-      hasUser: user != null,
-      isAnonymous: user?.isAnonymous
-    })
-    throw error
   }
 
   return {

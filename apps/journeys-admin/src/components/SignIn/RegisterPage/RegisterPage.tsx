@@ -22,7 +22,10 @@ import React, { ReactElement } from 'react'
 import { InferType, object, string } from 'yup'
 
 import { getFirebaseAuth, login, loginWithCredential } from '../../../libs/auth'
-import { getPendingGuestJourney } from '../../../libs/pendingGuestJourney'
+import {
+  getPendingGuestJourney,
+  setPendingGuestToken
+} from '../../../libs/pendingGuestJourney'
 import { useHandleNewAccountRedirect } from '../../../libs/useRedirectNewAccount'
 import { PageProps } from '../types'
 import { getJourneyIdFromRedirect } from '../utils'
@@ -159,6 +162,7 @@ export function RegisterPage({
         const auth = getFirebaseAuth()
         if (auth.currentUser?.isAnonymous === true) {
           try {
+            await setPendingGuestToken(auth.currentUser)
             const credential = await signInWithEmailAndPassword(
               auth,
               values.email,

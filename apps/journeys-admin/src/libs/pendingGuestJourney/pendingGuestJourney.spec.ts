@@ -1,7 +1,10 @@
+import { User } from 'firebase/auth'
+
 import {
   clearPendingGuestJourney,
   getPendingGuestJourney,
-  setPendingGuestJourney
+  setPendingGuestJourney,
+  setPendingGuestToken
 } from './pendingGuestJourney'
 
 describe('pendingGuestJourney', () => {
@@ -32,6 +35,61 @@ describe('pendingGuestJourney', () => {
         journeyId: 'journey-123',
         originalTemplateId: null
       })
+    })
+  })
+
+  describe('setPendingGuestToken', () => {
+    function firebaseUser(
+      isAnonymous: boolean,
+      getIdToken = vi.fn().mockResolvedValue('guest-token')
+    ): User {
+      return { isAnonymous, getIdToken } as unknown as User
+    }
+
+    it('should keep the token of a guest with a pending journey', async () => {
+      setPendingGuestJourney('journey-123', 'template-456')
+
+      await setPendingGuestToken(firebaseUser(true))
+
+      expect(getPendingGuestJourney()).toEqual({
+        journeyId: 'journey-123',
+        originalTemplateId: 'template-456',
+        guestToken: 'guest-token'
+      })
+    })
+
+    it('should keep an earlier token when there is no guest any more', async () => {
+      setPendingGuestJourney('journey-123', null)
+      await setPendingGuestToken(firebaseUser(true))
+
+      await setPendingGuestToken(null)
+
+      expect(getPendingGuestJourney()?.guestToken).toBe('guest-token')
+    })
+
+    it('should not keep the token of a permanent account', async () => {
+      setPendingGuestJourney('journey-123', null)
+
+      await setPendingGuestToken(firebaseUser(false))
+
+      expect(getPendingGuestJourney()?.guestToken).toBeUndefined()
+    })
+
+    it('should do nothing without a pending journey', async () => {
+      await setPendingGuestToken(firebaseUser(true))
+
+      expect(getPendingGuestJourney()).toBeNull()
+    })
+
+    it('should not throw when the token cannot be fetched', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      setPendingGuestJourney('journey-123', null)
+
+      await setPendingGuestToken(
+        firebaseUser(true, vi.fn().mockRejectedValue(new Error('offline')))
+      )
+
+      expect(getPendingGuestJourney()?.journeyId).toBe('journey-123')
     })
   })
 

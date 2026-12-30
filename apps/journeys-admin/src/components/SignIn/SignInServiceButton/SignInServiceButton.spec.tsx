@@ -22,6 +22,7 @@ import {
   JourneyPublishVariables
 } from '../../../../__generated__/JourneyPublish'
 import { getFirebaseAuth } from '../../../libs/auth'
+import { setPendingGuestToken } from '../../../libs/pendingGuestJourney'
 import { JOURNEY_PUBLISH } from '../RegisterPage/RegisterPage'
 
 import { SignInServiceButton } from './SignInServiceButton'
@@ -62,6 +63,7 @@ vi.mock('../../../libs/auth', () => ({
 
 vi.mock('../../../libs/pendingGuestJourney', () => ({
   getPendingGuestJourney: vi.fn(() => null),
+  setPendingGuestToken: vi.fn().mockResolvedValue(undefined),
   clearPendingGuestJourney: vi.fn()
 }))
 
@@ -416,6 +418,11 @@ describe('SignInServiceButton', () => {
         screen.getByRole('button', { name: 'Continue with Google' })
       )
 
+      await waitFor(() => {
+        expect(setPendingGuestToken).toHaveBeenCalledWith(
+          expect.objectContaining({ isAnonymous: true })
+        )
+      })
       await waitFor(() => {
         expect(mockLinkWithPopup).toHaveBeenCalled()
       })
