@@ -3302,12 +3302,15 @@ describe('dynamic draft and published edit owner', () => {
     'keeps typography redo available beside an unsupported video undo with the Media gate %s',
     async (gate) => {
       const { invoke, edit, state } = fixture({}, true)
-      Object.assign(state().blocks.find((row) => row.id === 'sibling'), {
-        typename: 'VideoBlock',
-        content: null,
-        source: 'cloudflare',
-        videoId: 'legacy-video'
-      })
+      Object.assign(
+        state().blocks.find((row) => row.id === 'sibling'),
+        {
+          typename: 'VideoBlock',
+          content: null,
+          source: 'cloudflare',
+          videoId: 'legacy-video'
+        }
+      )
       const removed = await invoke(
         edit([{ type: 'block_remove', block: { id: 'sibling' } }])
       )

@@ -752,9 +752,7 @@ describe('campaignRegionLanguageUpdate', () => {
       ['the journey owner', { journeyRole: 'owner' as const }],
       ['the journey editor', { journeyRole: 'editor' as const }]
     ])('links a journey of another team for %s', async (_who, access) => {
-      prismaMock.journey.findFirst.mockResolvedValue(
-        journeyWithAccess(access)
-      )
+      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess(access))
 
       const result = await update({
         url: 'https://admin.nextstep.is/journeys/journeyId'
@@ -801,9 +799,7 @@ describe('campaignRegionLanguageUpdate', () => {
           qrCode: QR_CODE
         })
       )
-      prismaMock.journey.findFirst.mockResolvedValue(
-        journeyWithAccess({})
-      )
+      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
 
       const result = await update({ journeyId: 'journeyId' })
 
@@ -819,9 +815,7 @@ describe('campaignRegionLanguageUpdate', () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(
         linked('otherJourneyId')
       )
-      prismaMock.journey.findFirst.mockResolvedValue(
-        journeyWithAccess({})
-      )
+      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
 
       const result = await update({ journeyId: 'journeyId' })
 
@@ -835,9 +829,7 @@ describe('campaignRegionLanguageUpdate', () => {
 
     it('refuses re-sending the journey already linked when the caller cannot see it', async () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
-      prismaMock.journey.findFirst.mockResolvedValue(
-        journeyWithAccess({})
-      )
+      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
 
       const result = await update({ journeyId: 'journeyId' })
 
@@ -850,9 +842,7 @@ describe('campaignRegionLanguageUpdate', () => {
 
     it('clears a link to a journey the caller cannot see without reading the journey', async () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
-      prismaMock.journey.findFirst.mockResolvedValue(
-        journeyWithAccess({})
-      )
+      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
 
       const result = await update({ journeyId: null })
 

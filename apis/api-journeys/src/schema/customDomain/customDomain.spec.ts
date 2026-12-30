@@ -92,13 +92,11 @@ describe('CustomDomain.campaignId', () => {
         ]
       }
     })
-    prismaMock.campaign.findUnique.mockImplementation((async ({
-      where
-    }: {
-      where: { id: string }
-    }) => ({
-      status: where.id === 'publishedCampaignId' ? 'published' : 'draft'
-    })))
+    prismaMock.campaign.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => ({
+        status: where.id === 'publishedCampaignId' ? 'published' : 'draft'
+      })
+    )
   })
 
   async function domains(

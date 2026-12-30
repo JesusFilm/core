@@ -53,9 +53,7 @@ function fixture() {
     lastMcpFocusStepId: null
   })
   db.mcpPermissionExecution.findFirst.mockResolvedValue(null)
-  db.journey.update.mockImplementation(({
-    data
-  }: Prisma.JourneyUpdateArgs) => {
+  db.journey.update.mockImplementation(({ data }: Prisma.JourneyUpdateArgs) => {
     journey.aiEditingEnabled = data.aiEditingEnabled as boolean
     journey.aiEditingGeneration++
     db.journeyRevision.findUnique.mockResolvedValue({

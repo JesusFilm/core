@@ -270,9 +270,7 @@ describe('journeyCreate', () => {
   it('rejects a caller who cannot create in the team, even if they own the proposed journey', async () => {
     const { draft } = newStarter()
     draft.team.userTeams = []
-    prismaMock.journey.findUniqueOrThrow
-      .mockReset()
-      .mockResolvedValue(draft)
+    prismaMock.journey.findUniqueOrThrow.mockReset().mockResolvedValue(draft)
     expect((await create(starterInput)).errors?.[0].extensions?.code).toBe(
       'FORBIDDEN'
     )

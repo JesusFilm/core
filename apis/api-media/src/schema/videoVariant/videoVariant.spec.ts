@@ -4340,9 +4340,7 @@ describe('videoVariant', () => {
         // createEmptyParentVariant: no existing parent variant for '529' yet
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce(null)
         // createEmptyParentVariant's parent video lookup (slug only)
-        prismaMock.video.findUnique.mockResolvedValueOnce(
-          seriesParent
-        )
+        prismaMock.video.findUnique.mockResolvedValueOnce(seriesParent)
       }
 
       // Queues the single read the recompute itself makes: the parent's
@@ -4379,9 +4377,7 @@ describe('videoVariant', () => {
         // createEmptyParentVariant: no existing parent variant for '529' yet
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce(null)
         // createEmptyParentVariant's parent video lookup (slug only)
-        prismaMock.video.findUnique.mockResolvedValueOnce(
-          seriesParent
-        )
+        prismaMock.video.findUnique.mockResolvedValueOnce(seriesParent)
         prismaMock.videoVariant.create.mockResolvedValueOnce({
           id: '529_parent-1',
           videoId: 'parent-1',
@@ -4449,9 +4445,7 @@ describe('videoVariant', () => {
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           id: '529_parent-1'
         })
-        prismaMock.videoVariant.delete.mockResolvedValueOnce(
-          {}
-        )
+        prismaMock.videoVariant.delete.mockResolvedValueOnce({})
         // calculateAvailableLanguages after the delete, under the row lock:
         // the parent still stores '529', but it has no more own variants and
         // the child no longer reports '529' either.

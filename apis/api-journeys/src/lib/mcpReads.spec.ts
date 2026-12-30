@@ -113,7 +113,10 @@ describe.each(['read', 'edit'] as const)('%s execution recovery', (owner) => {
         Promise.resolve(rows.find(({ id }) => id === where.id) ?? null) as never
     )
     store.updateMany.mockImplementation(({ where, data }) => {
-      Object.assign(rows.find(({ id }) => id === where?.id), data)
+      Object.assign(
+        rows.find(({ id }) => id === where?.id),
+        data
+      )
       return Promise.resolve({ count: 1 }) as never
     })
     store.update.mockImplementation(({ where, data }) => {

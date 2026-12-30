@@ -1486,9 +1486,7 @@ describe('cooperative permission mutations', () => {
 
   it('rejects transfer of a verified owner journey before closing any victim gate', async () => {
     const f = fixture()
-    f.raw.userTeam.findMany.mockResolvedValue([
-      { teamId: 'own-team' }
-    ])
+    f.raw.userTeam.findMany.mockResolvedValue([{ teamId: 'own-team' }])
     f.raw.journey.findMany.mockResolvedValue([
       {
         id: 'victim-journey',
@@ -1512,9 +1510,7 @@ describe('cooperative permission mutations', () => {
 
   it('captures only eligible transfer fallback teams when a supplied destination is foreign', async () => {
     const f = fixture()
-    f.raw.userTeam.findMany.mockResolvedValue([
-      { teamId: 'own-team' }
-    ])
+    f.raw.userTeam.findMany.mockResolvedValue([{ teamId: 'own-team' }])
     f.raw.journey.findMany.mockResolvedValue([
       {
         id: 'old-journey',
@@ -1550,9 +1546,7 @@ describe('cooperative permission mutations', () => {
     f.raw.journey.findMany.mockResolvedValue([
       { id: 'old-journey', teamId: 'old-team' }
     ])
-    f.raw.qrCode.findMany.mockResolvedValue([
-      { shortLinkId: 'short-link' }
-    ])
+    f.raw.qrCode.findMany.mockResolvedValue([{ shortLinkId: 'short-link' }])
     f.raw.block.findMany.mockResolvedValue([
       {
         source: 'mux',
@@ -1794,9 +1788,7 @@ describe('cooperative permission mutations', () => {
       ...actor,
       user: { ...actor.user, email: null }
     })
-    f.raw.userTeam.findMany.mockResolvedValue([
-      { teamId: 'old-team' }
-    ])
+    f.raw.userTeam.findMany.mockResolvedValue([{ teamId: 'old-team' }])
     f.raw.journey.count.mockResolvedValue(0)
     f.raw.userTeam.deleteMany.mockResolvedValue({ count: 1 })
     f.raw.team.deleteMany.mockResolvedValue({ count: 1 })
@@ -1935,15 +1927,16 @@ describe('durable human AI editing requests', () => {
         journeyId: journey.id,
         revision,
         lastTransactionId: null
-      }))
-    f.raw.journey.update.mockImplementation(({
-      data
-    }: Prisma.JourneyUpdateArgs) => {
-      journey.aiEditingEnabled = data.aiEditingEnabled as boolean
-      journey.aiEditingGeneration++
-      revision++
-      return prismaResult(journey)
-    })
+      })
+    )
+    f.raw.journey.update.mockImplementation(
+      ({ data }: Prisma.JourneyUpdateArgs) => {
+        journey.aiEditingEnabled = data.aiEditingEnabled as boolean
+        journey.aiEditingGeneration++
+        revision++
+        return prismaResult(journey)
+      }
+    )
     const args = {
       id: journey.id,
       enabled: false,

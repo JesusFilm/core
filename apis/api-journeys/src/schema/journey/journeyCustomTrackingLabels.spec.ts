@@ -89,42 +89,42 @@ describe('template custom tracking display labels', () => {
       ],
       ['child', journeyWithAcl({ id: 'child', fromTemplateId: 'parent' })]
     ])
-    prismaMock.journey.findUnique.mockImplementation(async ({
-      where
-    }: Prisma.JourneyFindUniqueArgs) => {
-      const journey = journeys.get(String(where.id))
-      return journey == null
-        ? null
-        : { ...journey, _count: { journeyCustomizationFields: 0 } }
-    })
-    prismaMock.journey.findUniqueOrThrow.mockImplementation(async ({
-      where
-    }: Prisma.JourneyFindUniqueOrThrowArgs) => {
-      const journey = journeys.get(String(where.id))
-      if (journey == null) throw new Error('missing test journey')
-      return journey
-    })
+    prismaMock.journey.findUnique.mockImplementation(
+      async ({ where }: Prisma.JourneyFindUniqueArgs) => {
+        const journey = journeys.get(String(where.id))
+        return journey == null
+          ? null
+          : { ...journey, _count: { journeyCustomizationFields: 0 } }
+      }
+    )
+    prismaMock.journey.findUniqueOrThrow.mockImplementation(
+      async ({ where }: Prisma.JourneyFindUniqueOrThrowArgs) => {
+        const journey = journeys.get(String(where.id))
+        if (journey == null) throw new Error('missing test journey')
+        return journey
+      }
+    )
     prismaMock.$transaction.mockImplementation(async (callback) => {
       if (typeof callback !== 'function')
         throw new Error('expected interactive transaction')
       return await callback(prismaMock)
     })
-    prismaMock.journey.update.mockImplementation(async ({
-      where,
-      data
-    }: Prisma.JourneyUpdateArgs) => {
-      const journey = journeys.get(String(where.id))
-      if (journey == null) throw new Error('missing test journey')
-      // The in-memory store models Prisma's scalar updates and omission semantics.
-      const updated = { ...journey }
-      for (const field of labelFields) {
-        const value = data[field]
-        if (typeof value === 'string' || value === null) updated[field] = value
+    prismaMock.journey.update.mockImplementation(
+      async ({ where, data }: Prisma.JourneyUpdateArgs) => {
+        const journey = journeys.get(String(where.id))
+        if (journey == null) throw new Error('missing test journey')
+        // The in-memory store models Prisma's scalar updates and omission semantics.
+        const updated = { ...journey }
+        for (const field of labelFields) {
+          const value = data[field]
+          if (typeof value === 'string' || value === null)
+            updated[field] = value
+        }
+        if (typeof data.template === 'boolean') updated.template = data.template
+        journeys.set(journey.id, updated)
+        return updated
       }
-      if (typeof data.template === 'boolean') updated.template = data.template
-      journeys.set(journey.id, updated)
-      return updated
-    })
+    )
     prismaMock.block.findMany.mockResolvedValue([])
     prismaMock.chatButton.findMany.mockResolvedValue([])
   })

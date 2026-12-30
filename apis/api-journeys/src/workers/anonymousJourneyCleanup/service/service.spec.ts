@@ -503,9 +503,7 @@ describe('anonymousJourneyCleanup service', () => {
     ])
     prismaMock.journey.findMany.mockResolvedValue([])
     prismaMock.journey.count.mockResolvedValue(0)
-    prismaMock.userTeam.findMany.mockResolvedValue([
-      { teamId: 'team-1' }
-    ])
+    prismaMock.userTeam.findMany.mockResolvedValue([{ teamId: 'team-1' }])
     prismaMock.userTeam.count.mockResolvedValue(0)
     await service(mockJob, mockLogger)
     expect(permissions.hasCleanupContinuation).toHaveBeenCalledWith(
