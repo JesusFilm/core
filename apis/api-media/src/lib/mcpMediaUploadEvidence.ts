@@ -16,6 +16,18 @@ const uploadBinding = z.object({
   payloadHash: z.string()
 })
 
+function matchesUploadBinding(current: unknown, source: unknown) {
+  const currentBinding = uploadBinding.safeParse(current)
+  const sourceBinding = uploadBinding.safeParse(source)
+  return (
+    currentBinding.success &&
+    sourceBinding.success &&
+    currentBinding.data.connectionId === sourceBinding.data.connectionId &&
+    currentBinding.data.journeyId === sourceBinding.data.journeyId &&
+    currentBinding.data.payloadHash === sourceBinding.data.payloadHash
+  )
+}
+
 export type UploadIdentity = Pick<
   McpMediaAllocation,
   'kind' | 'resourceId' | 'uploadProviderId' | 'uploadAssetId'
@@ -111,13 +123,9 @@ export async function retainAllocatedUploadObservation(
   const allocations = await tx.mcpMediaAllocation.findMany({
     where: { userId: source.userId, kind: source.kind, resourceId: source.id }
   })
-  const binding = uploadBinding.safeParse(source.mcpUpload)
   for (const allocation of allocations) {
     if (
-      !binding.success ||
-      allocation.connectionId !== binding.data.connectionId ||
-      allocation.journeyId !== binding.data.journeyId ||
-      allocation.payloadHash !== binding.data.payloadHash ||
+      !matchesUploadBinding(allocation, source.mcpUpload) ||
       allocation.uploadTerminal ||
       (allocation.uploadProviderId &&
         allocation.uploadProviderId !== source.uploadProviderId) ||
@@ -164,6 +172,7 @@ export async function retainUploadObservation(
       const data = observationData(observation, now)
       const current = await retainLegacyUpload(tx, source)
       if (
+        !matchesUploadBinding(current.mcpUpload, source.mcpUpload) ||
         current.uploadTerminal ||
         (current.uploadProviderId &&
           current.uploadProviderId !== source.uploadProviderId) ||

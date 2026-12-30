@@ -343,18 +343,65 @@ describe('durable upload evidence', () => {
     expect(f.allocations.size).toBe(1)
   })
 
-  it.each(['connectionId', 'journeyId', 'payloadHash'] as const)(
-    'rejects readiness from a different replay %s',
-    async (field) => {
+  describe.each([false, true])('binding consistency, legacy: %s', (legacy) => {
+    it.each(['connectionId', 'journeyId', 'payloadHash'] as const)(
+      'rejects readiness from a different replay %s without releasing capacity',
+      async (field) => {
+        const f = fixture()
+        const observedAt = new Date('2026-01-01T00:00:00Z')
+        f.allocation.uploadObservedAt = observedAt
+        if (legacy) {
+          f.allocations.clear()
+          await retainLegacyUpload(prismaMock, f.source)
+          await prismaMock.mcpMediaLegacyUpload.update({
+            where: { kind_id: { kind: f.source.kind, id: f.source.id } },
+            data: { uploadObservedAt: observedAt }
+          })
+        }
+        const before = structuredClone([
+          ...f.allocations.values(),
+          ...f.legacy.values()
+        ])
+        await retainUploadObservation(
+          prismaMock,
+          {
+            ...f.source,
+            mcpUpload: { ...f.source.mcpUpload, [field]: 'unrelated' }
+          },
+          { terminal: 'cloudflare:ready' }
+        )
+        const retained = [...f.allocations.values(), ...f.legacy.values()]
+        expect(retained).toEqual(before)
+        expect(retained.filter((row) => !row.uploadTerminal)).toHaveLength(1)
+        expect(f.legacy.size).toBe(legacy ? 1 : 0)
+      }
+    )
+
+    it('records matching readiness when unrelated client metadata changes', async () => {
       const f = fixture()
-      f.source.mcpUpload[field] = 'unrelated'
-      await retainUploadObservation(prismaMock, f.source, {
-        terminal: 'cloudflare:ready'
+      if (legacy) {
+        f.allocations.clear()
+        await retainLegacyUpload(prismaMock, f.source)
+      }
+
+      await retainUploadObservation(
+        prismaMock,
+        {
+          ...f.source,
+          mcpUpload: { ...f.source.mcpUpload, clientName: 'updated-client' }
+        },
+        { terminal: 'cloudflare:ready' }
+      )
+
+      const retained = [...f.allocations.values(), ...f.legacy.values()]
+      expect(retained).toHaveLength(1)
+      expect(retained[0]).toMatchObject({
+        uploadTerminal: 'cloudflare:ready',
+        uploadObservedAt: expect.any(Date)
       })
-      expect(f.allocation.uploadTerminal).toBeNull()
-      expect(f.legacy.size).toBe(0)
-    }
-  )
+      expect(retained.filter((row) => !row.uploadTerminal)).toHaveLength(0)
+    })
+  })
 
   it('does not overwrite an already recorded Mux asset identity', async () => {
     const f = fixture()
