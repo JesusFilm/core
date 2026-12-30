@@ -662,6 +662,257 @@ async function setup(
   }
 }
 
+describe('Admin authorization lifetimes', () => {
+  function setupAuthorization() {
+    let authorized = true
+    let holdReads = false
+    const pendingReads: Array<() => void> = []
+    const subscriptions: Array<{
+      observer: Partial<
+        Observer<{
+          data: { adminJourneyUpdate: JourneyUpdateNotice }
+          error?: Error
+        }>
+      >
+      unsubscribe: ReturnType<typeof vi.fn>
+    }> = []
+    const forbidden = new CombinedGraphQLErrors({
+      errors: [
+        new GraphQLError('user is not allowed to view journey', {
+          extensions: { code: 'FORBIDDEN' }
+        })
+      ]
+    })
+    const client = new ApolloClient({
+      cache: createCache(),
+      link: new ApolloLink(
+        (operation) =>
+          new Observable((observer) => {
+            const respond = () => {
+              if (!authorized) {
+                observer.error(forbidden)
+                return
+              }
+              if (operation.operationName === 'AdminJourneyUpdate')
+                observer.next({ data: { adminJourneyUpdate: notice } })
+              else if (operation.operationName === 'GetAdminJourney')
+                observer.next({
+                  data: {
+                    journey: {
+                      ...initialJourney,
+                      id: operation.variables.id,
+                      title: 'Fresh authorized journey'
+                    }
+                  }
+                })
+              else observer.next({ data: { blocks: [] } })
+              observer.complete()
+            }
+            if (holdReads) pendingReads.push(respond)
+            else respond()
+          })
+      )
+    })
+    vi.spyOn(client, 'subscribe').mockImplementation(
+      () =>
+        ({
+          subscribe: (observer: (typeof subscriptions)[number]['observer']) => {
+            const subscription = { observer, unsubscribe: vi.fn() }
+            subscriptions.push(subscription)
+            return subscription
+          }
+        }) as unknown as ReturnType<typeof client.subscribe>
+    )
+    vi.mocked(getEditorSnapshotLink).mockReturnValue(undefined)
+    const view = renderHook(
+      ({ id, userId }) => useAdminJourneyQuery(id, userId),
+      {
+        initialProps: { id: initialJourney.id, userId: 'alice' },
+        wrapper: ({ children }) => (
+          <ApolloProvider client={client}>{children}</ApolloProvider>
+        )
+      }
+    )
+    return {
+      ...view,
+      subscriptions,
+      forbidden,
+      setAuthorized: (value: boolean) => {
+        authorized = value
+      },
+      holdReads: () => {
+        holdReads = true
+      },
+      releaseRead: async () => {
+        await act(async () => {
+          const respond = pendingReads.shift()
+          expect(respond).toBeDefined()
+          respond?.()
+        })
+      },
+      releaseReads: async () => {
+        holdReads = false
+        await act(async () => {
+          pendingReads.splice(0).forEach((respond) => respond())
+        })
+      }
+    }
+  }
+
+  it.each([true, false])(
+    'rechecks denied A through authorized B and returning A with authorized=%s',
+    async (authorized) => {
+      const view = setupAuthorization()
+      await waitFor(() =>
+        expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+      )
+      act(() => view.subscriptions[0].observer.error?.(view.forbidden))
+      expect(view.result.current.accessDenied).toBe(true)
+      expect(view.result.current.data).toBeUndefined()
+      view.holdReads()
+      view.rerender({ id: 'journey-b', userId: 'alice' })
+      expect(view.result.current.data).toBeUndefined()
+      expect(view.result.current.accessDenied).toBe(false)
+      await view.releaseReads()
+      await waitFor(() =>
+        expect(view.result.current.data?.journey.id).toBe('journey-b')
+      )
+      view.holdReads()
+      view.setAuthorized(authorized)
+      view.rerender({ id: initialJourney.id, userId: 'alice' })
+      expect(view.result.current.accessDenied).toBe(false)
+      expect(view.result.current.data).toBeUndefined()
+      expect(view.result.current.agentActive).toBe(false)
+      expect(view.result.current.loading).toBe(true)
+      await view.releaseReads()
+      if (authorized) {
+        await waitFor(() =>
+          expect(view.result.current.data?.journey.title).toBe(
+            'Fresh authorized journey'
+          )
+        )
+        expect(view.result.current.accessDenied).toBe(false)
+      } else {
+        await waitFor(() => expect(view.result.current.accessDenied).toBe(true))
+        expect(view.result.current.data).toBeUndefined()
+        expect(view.result.current.agentActive).toBe(false)
+      }
+    }
+  )
+
+  it.each([true, false])(
+    'rechecks access for a changed user on A with authorized=%s',
+    async (authorized) => {
+      const view = setupAuthorization()
+      await waitFor(() =>
+        expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+      )
+      act(() => view.subscriptions[0].observer.error?.(view.forbidden))
+      expect(view.result.current.accessDenied).toBe(true)
+      view.setAuthorized(authorized)
+      view.holdReads()
+      view.rerender({ id: initialJourney.id, userId: 'bob' })
+      expect(view.result.current.accessDenied).toBe(false)
+      expect(view.result.current.data).toBeUndefined()
+      expect(view.result.current.loading).toBe(true)
+      if (authorized) {
+        await view.releaseRead()
+        await view.releaseRead()
+        await view.releaseRead()
+        expect(view.result.current.data).toBeUndefined()
+        expect(view.result.current.loading).toBe(true)
+      }
+      await view.releaseReads()
+      if (authorized) {
+        await waitFor(() =>
+          expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+        )
+        expect(view.result.current.accessDenied).toBe(false)
+      } else {
+        await waitFor(() => expect(view.result.current.accessDenied).toBe(true))
+        expect(view.result.current.data).toBeUndefined()
+        expect(view.result.current.agentActive).toBe(false)
+        expect(view.subscriptions[1].unsubscribe).toHaveBeenCalledOnce()
+      }
+    }
+  )
+
+  it('ignores late callbacks after changing the Journey and user', async () => {
+    const view = setupAuthorization()
+    await waitFor(() =>
+      expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+    )
+    const previous = view.subscriptions[0]
+    view.rerender({ id: 'journey-b', userId: 'bob' })
+    await waitFor(() =>
+      expect(view.result.current.data?.journey.id).toBe('journey-b')
+    )
+    act(() => {
+      view.subscriptions[1].observer.next?.({
+        data: { adminJourneyUpdate: { ...notice, agentActive: true } }
+      })
+      previous.observer.next?.({
+        data: { adminJourneyUpdate: { ...notice, agentActive: false } }
+      })
+      previous.observer.error?.(view.forbidden)
+      previous.observer.complete?.()
+    })
+    expect(previous.unsubscribe).toHaveBeenCalledOnce()
+    expect(view.result.current.accessDenied).toBe(false)
+    expect(view.result.current.agentActive).toBe(true)
+    expect(view.result.current.data?.journey.id).toBe('journey-b')
+  })
+
+  it.each(['notice', 'result denial', 'transport denial', 'complete'])(
+    'ignores a late %s from a replaced subscription on the same Journey and user',
+    async (delivery) => {
+      const view = setupAuthorization()
+      await waitFor(() =>
+        expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+      )
+      vi.useFakeTimers()
+      try {
+        const previous = view.subscriptions[0]
+        act(() => previous.observer.error?.(new Error('offline')))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000)
+        })
+        expect(view.subscriptions).toHaveLength(2)
+        act(() =>
+          view.subscriptions[1].observer.next?.({
+            data: { adminJourneyUpdate: { ...notice, agentActive: true } }
+          })
+        )
+        act(() => {
+          if (delivery === 'notice')
+            previous.observer.next?.({
+              data: { adminJourneyUpdate: { ...notice, agentActive: false } }
+            })
+          else if (delivery === 'result denial')
+            previous.observer.next?.({
+              data: { adminJourneyUpdate: notice },
+              error: view.forbidden
+            })
+          else if (delivery === 'transport denial')
+            previous.observer.error?.(view.forbidden)
+          else previous.observer.complete?.()
+        })
+        expect(view.result.current.accessDenied).toBe(false)
+        expect(view.result.current.agentActive).toBe(true)
+        expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(30_000)
+        })
+        expect(view.subscriptions).toHaveLength(2)
+        expect(view.result.current.agentActive).toBe(true)
+      } finally {
+        view.unmount()
+        vi.useRealTimers()
+      }
+    }
+  )
+})
+
 describe('automatic Admin snapshot application', () => {
   it.each(
     [false, true].flatMap((cached) =>
