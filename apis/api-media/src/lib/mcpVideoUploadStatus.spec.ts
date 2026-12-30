@@ -3,14 +3,13 @@ import type { Asset, Upload } from '@mux/mux-node/resources/video'
 import type { MuxVideo } from '@core/prisma/media/client'
 
 import { prismaMock } from '../../test/prismaMock'
-
 import { getUpload, getVideo } from '../schema/mux/video/service'
 
-import { uploadObserver } from './mcpMediaUploadLifecycle'
 import {
   type UploadObservation,
   retainUploadObservation
 } from './mcpMediaUploadEvidence'
+import { uploadObserver } from './mcpMediaUploadLifecycle'
 import {
   retainMuxAssetStatus,
   retainMuxUploadStatus
