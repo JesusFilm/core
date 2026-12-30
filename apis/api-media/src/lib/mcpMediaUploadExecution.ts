@@ -5,6 +5,8 @@ import { z } from 'zod'
 import type { McpMediaExecution, PrismaClient } from '@core/prisma/media/client'
 import { fingerprint, postJson } from '@core/yoga/mcp/readContract'
 
+import { logger } from '../logger'
+
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
 import type { McpUploadContext } from './mcpMediaUpload'
 import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
@@ -194,7 +196,12 @@ export function createUploadExecutor(
       if (!pending.length) return
       after = pending[pending.length - 1].id
       for (const receipt of pending)
-        await recoverReceipt(receipt).catch(() => undefined)
+        await recoverReceipt(receipt).catch(() => {
+          logger.error({
+            event: 'mcp_media_upload_execution_reconciliation_failed',
+            phase: 'receipt'
+          })
+        })
       if (pending.length < 100) return
     }
   }

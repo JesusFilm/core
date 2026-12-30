@@ -177,7 +177,12 @@ export function mediaRuntime(
                 phase: 'recover'
               })
             })
-            void uploadExecutor.recover().catch(() => undefined)
+            void uploadExecutor.recover().catch(() => {
+              logger.error({
+                event: 'mcp_media_upload_execution_reconciliation_failed',
+                phase: 'recover'
+              })
+            })
             void mutations.recover().catch(() => undefined)
             void jobs?.recover().catch(() => undefined)
             if (jobs && !dependencies.generation?.scheduleProcessing)

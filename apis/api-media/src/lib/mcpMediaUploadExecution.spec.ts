@@ -5,10 +5,14 @@ import { mockDeep } from 'vitest-mock-extended'
 import type { McpMediaExecution, PrismaClient } from '@core/prisma/media/client'
 import { postJson, readRequest } from '@core/yoga/mcp/readContract'
 
+import { logger } from '../logger'
+
 import { mediaExecutorStopped } from './mcpMediaExecutor'
 import type { McpUploadContext } from './mcpMediaUpload'
 import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
 import { createUploadExecutor } from './mcpMediaUploadExecution'
+
+vi.mock('../logger', () => ({ logger: { error: vi.fn() } }))
 
 vi.mock('./mcpMediaUploadEvidence', () => ({
   retainUndispatchedUpload: vi.fn(async () => undefined)
@@ -265,6 +269,94 @@ describe('file provider allocation execution', () => {
     await f.executor.recover()
     expect(retainUndispatchedUpload).toHaveBeenCalledTimes(2)
     expect([...f.permits.values()]).toEqual(['settled'])
+  })
+
+  it.each(['evidence', 'settlement', 'journal'] as const)(
+    'logs a failed %s once per pass, settles the later receipt immediately and retries the failure',
+    async (failureStage) => {
+      const f = fixture()
+      const firstId = 'a-private-receipt'
+      const laterId = 'b-private-receipt'
+      for (const id of [firstId, laterId]) {
+        f.receipts.set(id, {
+          id,
+          jobId: null,
+          executor: null,
+          completedAt: new Date(0),
+          reportedAt: null,
+          createdAt: new Date(0),
+          status: 'upload_fenced',
+          staging: {
+            undispatched: true,
+            uploadClaim: {
+              connectionId: 'private-connection',
+              key: `private-key-${id}`,
+              userId: 'private-actor',
+              kind: 'image_upload',
+              resourceId: `private-resource-${id}`,
+              payloadHash: 'private-payload'
+            }
+          }
+        })
+        f.permits.set(id, 'accepted')
+      }
+      const failure = new Error(
+        'private-actor a-private-receipt private-key private-resource https://upload.example/?secret=synthetic private-payload raw-error'
+      )
+      for (let pass = 1; pass <= 3; pass++) {
+        if (failureStage === 'evidence')
+          vi.mocked(retainUndispatchedUpload).mockRejectedValueOnce(failure)
+        if (failureStage === 'settlement')
+          vi.mocked(postJson).mockRejectedValueOnce(failure)
+        if (failureStage === 'journal')
+          f.db.mcpMediaExecution.update.mockRejectedValueOnce(failure)
+
+        await expect(f.executor.recover()).resolves.toBeUndefined()
+
+        expect(f.receipts.get(firstId)?.reportedAt).toBeNull()
+        expect(f.receipts.get(laterId)?.reportedAt).toEqual(expect.any(Date))
+        expect(f.permits.get(laterId)).toBe('settled')
+        expect(retainUndispatchedUpload).toHaveBeenCalledWith(
+          f.db,
+          expect.objectContaining({ resourceId: `private-resource-${laterId}` })
+        )
+        expect(logger.error).toHaveBeenCalledTimes(pass)
+        expect(logger.error).toHaveBeenLastCalledWith({
+          event: 'mcp_media_upload_execution_reconciliation_failed',
+          phase: 'receipt'
+        })
+      }
+
+      await f.executor.recover()
+
+      expect(f.receipts.get(firstId)?.reportedAt).toEqual(expect.any(Date))
+      expect(f.permits.get(firstId)).toBe('settled')
+      expect(retainUndispatchedUpload).toHaveBeenCalledWith(
+        f.db,
+        expect.objectContaining({ resourceId: `private-resource-${firstId}` })
+      )
+      expect(
+        f.db.mcpMediaExecution.findUniqueOrThrow.mock.calls.map(
+          ([query]) => query.where.id
+        )
+      ).toEqual([firstId, laterId, firstId, firstId, firstId])
+      expect(logger.error).toHaveBeenCalledTimes(3)
+    }
+  )
+
+  it('propagates a sweep query failure for the runtime to log and retries on the next pass', async () => {
+    const f = fixture()
+    const failure = new Error(
+      'private-actor private-record private-key https://upload.example/?secret=synthetic private-payload raw-error'
+    )
+    f.db.mcpMediaExecution.findMany.mockRejectedValueOnce(failure)
+
+    await expect(f.executor.recover()).rejects.toBe(failure)
+    expect(logger.error).not.toHaveBeenCalled()
+
+    await expect(f.executor.recover()).resolves.toBeUndefined()
+    expect(f.db.mcpMediaExecution.findMany).toHaveBeenCalledTimes(2)
+    expect(logger.error).not.toHaveBeenCalled()
   })
 
   it('positively fences an old unsent callback before reporting settlement', async () => {

@@ -100,4 +100,30 @@ describe('media runtime upload reconciliation', () => {
     expect(executionRecover).toHaveBeenCalledTimes(2)
     expect(logger.error).toHaveBeenCalledTimes(1)
   })
+
+  it('logs a failed executor sweep separately and runs the next scheduled pass', async () => {
+    const recover = vi.fn(async () => undefined)
+    vi.mocked(createUploadLifecycle).mockReturnValue({ recover })
+    executionRecover.mockRejectedValueOnce(
+      new Error(
+        'private-actor private-record private-key https://upload.example/?secret=synthetic private-payload raw-error'
+      )
+    )
+    const schedule = vi.fn<(work: () => void) => void>()
+    initialize(schedule)
+    const work = schedule.mock.calls[0][0]
+
+    work()
+    await Promise.resolve()
+
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith({
+      event: 'mcp_media_upload_execution_reconciliation_failed',
+      phase: 'recover'
+    })
+    work()
+    await Promise.resolve()
+    expect(executionRecover).toHaveBeenCalledTimes(2)
+    expect(recover).toHaveBeenCalledTimes(2)
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
 })
