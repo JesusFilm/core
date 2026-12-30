@@ -225,18 +225,41 @@ function languageCode(language: string | undefined): string {
   return code === '' ? DEFAULT_LANGUAGE : code
 }
 
-function canonicalCase(code: string): string {
+function titleCase(subtag: string): string {
+  return subtag.charAt(0).toUpperCase() + subtag.slice(1)
+}
+
+function canonicalCase(code: string, titlePrivateUse = false): string {
+  let privateUse = false
   return code
     .split('-')
     .map((subtag, index) => {
       if (index === 0) return subtag
-      if (/^[a-z]{4}$/.test(subtag)) {
-        return subtag.charAt(0).toUpperCase() + subtag.slice(1)
+      if (subtag === 'x') {
+        privateUse = true
+        return subtag
       }
+      if (privateUse) return titlePrivateUse ? titleCase(subtag) : subtag
+      if (/^[a-z]{4}$/.test(subtag)) return titleCase(subtag)
       if (/^[a-z]{2}$/.test(subtag)) return subtag.toUpperCase()
       return subtag
     })
     .join('-')
+}
+
+/**
+ * The gateway matches `bcp47` case-sensitively, so a lowercased request is
+ * retried in the casings the catalog uses: as sent, BCP-47 canonical
+ * (`zh-Hant-TW`), canonical with title-cased private-use subtags
+ * (`ms-pse-x-Serawai`), and all upper case (`TEC`).
+ */
+function catalogCasings(code: string): Set<string> {
+  return new Set([
+    code,
+    canonicalCase(code),
+    canonicalCase(code, true),
+    code.toUpperCase()
+  ])
 }
 
 function isPlayable(record: ListingRecord): boolean {
@@ -343,7 +366,7 @@ export function createAgentsService(
   ): Promise<AgentsError> {
     let catalogLanguage: LanguageRef | undefined
     try {
-      for (const candidate of new Set([code, canonicalCase(code)])) {
+      for (const candidate of catalogCasings(code)) {
         catalogLanguage ??= (await source.findLanguages(candidate))[0]
       }
     } catch (error) {

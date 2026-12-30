@@ -220,7 +220,7 @@ describe('createAgentsService', () => {
       const source = fakeSource({
         findLanguages: async (code) =>
           code === 'zh-Hans'
-            ? [{ id: '2', code: 'zh-Hans', name: 'Chinese, Simplified' }]
+            ? [{ id: '2', code: 'zh-hans', name: 'Chinese, Simplified' }]
             : []
       })
       const error = await rejection(
