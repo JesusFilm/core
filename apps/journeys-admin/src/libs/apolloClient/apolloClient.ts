@@ -281,6 +281,10 @@ export function getMutationActivity(ids?: ReadonlySet<string>): {
   )
 }
 
+export function beginMutationActivityRead(): { release: () => void } {
+  return browserMutationActivityLink?.beginRead() ?? { release: () => undefined }
+}
+
 interface InitializeApolloOptions {
   token?: string
   initialState?: NormalizedCacheObject

@@ -12,7 +12,7 @@ import {
   GetStepBlocksWithPosition,
   GetStepBlocksWithPositionVariables
 } from '../../../__generated__/GetStepBlocksWithPosition'
-import { getMutationActivity } from '../apolloClient'
+import { beginMutationActivityRead, getMutationActivity } from '../apolloClient'
 import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
@@ -123,6 +123,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     let activityExpiryTimer: ReturnType<typeof setTimeout> | undefined
     let subscription: { unsubscribe: () => void } | undefined
     let subscriptionGeneration = 0
+    let mutationRead: ReturnType<typeof beginMutationActivityRead> | undefined
     setLoadedFor(undefined)
     setDeniedFor(undefined)
     setRefreshFailed(false)
@@ -162,6 +163,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       if (timer) clearTimeout(timer)
       let waitingForEdits = false
       try {
+        mutationRead = beginMutationActivityRead()
         const ids = new Set([
           id,
           ...getJourneyEntityIds(
@@ -275,6 +277,8 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         if (failures >= 2) setRefreshFailed(true)
         catchUp = true
       } finally {
+        mutationRead?.release()
+        mutationRead = undefined
         running = false
         if (!stopped && (targetRevision > appliedRevision || catchUp)) {
           // Recheck local edits without fetching another snapshot while blocked.
@@ -304,6 +308,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         clearTimeout(reconnectTimer)
         setAgentActivity(undefined)
         stopped = true
+        mutationRead?.release()
         setDeniedFor({ id, userId: activityUserId })
         subscription?.unsubscribe()
         return
@@ -366,6 +371,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     void reload()
     return () => {
       stopped = true
+      mutationRead?.release()
       clearTimeout(timer)
       clearTimeout(reconnectTimer)
       clearTimeout(activityExpiryTimer)

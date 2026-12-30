@@ -691,21 +691,24 @@ describe('editor snapshot response ordering', () => {
     expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
   })
 
-  it('lets a draft mutation for another journey finish', async () => {
-    const view = setup()
-    const settled = vi.fn()
-    view.snapshots.onSettled('journey', settled)
-    const otherBlock = { ...block('Other journey'), id: 'other-heading' }
-    const save = view.client.mutate({
-      mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
-      variables: { id: otherBlock.id, content: otherBlock.content }
-    })
-    view.replace()
-    view.respond({ data: { typographyBlockUpdate: otherBlock } })
-    expect((await save).data).toEqual({ typographyBlockUpdate: otherBlock })
-    expect(settled).not.toHaveBeenCalled()
-    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
-  })
+  it.each(['Other journey', 'heading'])(
+    'lets a draft mutation for another journey finish with content %s',
+    async (content) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const otherBlock = { ...block(content), id: 'other-heading' }
+      const save = view.client.mutate({
+        mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+        variables: { id: otherBlock.id, content: otherBlock.content }
+      })
+      view.replace()
+      view.respond({ data: { typographyBlockUpdate: otherBlock } })
+      expect((await save).data).toEqual({ typographyBlockUpdate: otherBlock })
+      expect(settled).not.toHaveBeenCalled()
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    }
+  )
 
   it('preserves a non-content mutation even when its journey matches', async () => {
     const view = setup()

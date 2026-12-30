@@ -83,7 +83,7 @@ import { TEAM_UPDATE } from '../../components/Team/TeamUpdateDialog/TeamUpdateDi
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { TextFieldForm } from '../../components/TextFieldForm'
 import { ThemeProvider } from '../../components/ThemeProvider'
-import { getMutationActivity } from '../apolloClient'
+import { beginMutationActivityRead, getMutationActivity } from '../apolloClient'
 import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
 import { cache as createCache } from '../apolloClient/cache'
 import { DebounceLink } from '../apolloClient/DebounceLink'
@@ -134,11 +134,17 @@ vi.mock('react-colorful', () => ({
 }))
 
 vi.mock('../apolloClient', () => ({
+  beginMutationActivityRead: vi.fn(() => ({ release: () => undefined })),
   getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
 }))
 vi.mock('../apolloClient/apolloClient', () => ({
   getEditorSnapshotLink: vi.fn()
 }))
+beforeEach(() => {
+  vi.mocked(beginMutationActivityRead).mockReturnValue({
+    release: () => undefined
+  })
+})
 const initialJourney: GetAdminJourney['journey'] = {
   ...defaultJourney,
   template: false,
@@ -665,6 +671,7 @@ async function setup(
 describe('Admin authorization lifetimes', () => {
   function setupAuthorization() {
     let authorized = true
+    let readError: Error | undefined
     let holdReads = false
     const pendingReads: Array<() => void> = []
     const subscriptions: Array<{
@@ -689,6 +696,10 @@ describe('Admin authorization lifetimes', () => {
         (operation) =>
           new Observable((observer) => {
             const respond = () => {
+              if (readError) {
+                observer.error(readError)
+                return
+              }
               if (!authorized) {
                 observer.error(forbidden)
                 return
@@ -740,6 +751,9 @@ describe('Admin authorization lifetimes', () => {
       setAuthorized: (value: boolean) => {
         authorized = value
       },
+      setReadError: (error: Error) => {
+        readError = error
+      },
       holdReads: () => {
         holdReads = true
       },
@@ -758,6 +772,46 @@ describe('Admin authorization lifetimes', () => {
       }
     }
   }
+
+  it.each([
+    'success',
+    'failure',
+    'denial',
+    'unmount',
+    'navigation',
+    'subscription denial'
+  ])('closes the mutation read window after %s', async (outcome) => {
+    const releases: ReturnType<typeof vi.fn>[] = []
+    vi.mocked(beginMutationActivityRead).mockImplementation(() => {
+      const release = vi.fn()
+      releases.push(release)
+      return { release }
+    })
+    const view = setupAuthorization()
+    try {
+      await waitFor(() =>
+        expect(view.result.current.data?.journey.id).toBe(initialJourney.id)
+      )
+      expect(releases[0]).toHaveBeenCalled()
+      view.holdReads()
+      view.rerender({ id: 'journey-b', userId: 'alice' })
+      const release = releases[1]
+      expect(release).not.toHaveBeenCalled()
+      if (outcome === 'unmount') view.unmount()
+      else if (outcome === 'navigation')
+        view.rerender({ id: 'journey-c', userId: 'alice' })
+      else if (outcome === 'subscription denial')
+        act(() => view.subscriptions.at(-1)?.observer.error?.(view.forbidden))
+      else {
+        if (outcome === 'denial') view.setAuthorized(false)
+        if (outcome === 'failure') view.setReadError(new Error('offline'))
+        await view.releaseReads()
+      }
+      await waitFor(() => expect(release).toHaveBeenCalled())
+    } finally {
+      view.unmount()
+    }
+  })
 
   it.each([true, false])(
     'rechecks denied A through authorized B and returning A with authorized=%s',
@@ -914,6 +968,112 @@ describe('Admin authorization lifetimes', () => {
 })
 
 describe('automatic Admin snapshot application', () => {
+  it.each(['content', 'read-only Host reference'])(
+    'opens and refreshes Journey B while an unrelated write uses its ID as %s',
+    async (reference) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      let currentNotice = notice
+      let subscriptionObserver: Observer<ApolloLink.Result> | undefined
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      const writeDisposed = vi.fn()
+      const nextJourney = { ...initialJourney, id: 'journey-b' }
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') {
+                  subscriptionObserver = observer
+                  return
+                }
+                if (operation.operationType === 'mutation') {
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                if (operation.operationName === 'AdminJourneyUpdate')
+                  observer.next({ data: { adminJourneyUpdate: currentNotice } })
+                else if (operation.operationName === 'GetAdminJourney')
+                  observer.next({ data: { journey: nextJourney } })
+                else observer.next({ data: { blocks: [] } })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      const data =
+        reference === 'content'
+          ? {
+              typographyBlockUpdate: {
+                id: 'unrelated-heading',
+                content: nextJourney.id
+              }
+            }
+          : {
+              journeyUpdate: {
+                id: 'unrelated-journey',
+                host: { id: nextJourney.id }
+              }
+            }
+      const save =
+        reference === 'content'
+          ? client.mutate({
+              mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+              variables: { id: 'unrelated-heading', content: nextJourney.id }
+            })
+          : client.mutate({
+              mutation: UPDATE_JOURNEY_HOST,
+              variables: {
+                id: 'unrelated-journey',
+                input: { hostId: nextJourney.id }
+              }
+            })
+      const view = renderHook(
+        () => useAdminJourneyQuery(nextJourney.id, 'alice'),
+        {
+          wrapper: ({ children }) => (
+            <ApolloProvider client={client}>{children}</ApolloProvider>
+          )
+        }
+      )
+      try {
+        await waitFor(() =>
+          expect(view.result.current.data?.journey.id).toBe(nextJourney.id)
+        )
+        expect(activity.snapshot(new Set([nextJourney.id])).pending).toBe(0)
+        expect(activity.snapshot().pending).toBe(1)
+        act(() => {
+          currentNotice = { ...notice, revision: '100', currentRevision: '100' }
+          subscriptionObserver?.next({
+            data: { adminJourneyUpdate: currentNotice }
+          })
+        })
+        await waitFor(() =>
+          expect(view.result.current.appliedUpdate).toEqual(currentNotice)
+        )
+        expect(writeDisposed).not.toHaveBeenCalled()
+        writeObserver?.next({ data })
+        writeObserver?.complete()
+        expect(await save).toMatchObject({ data })
+        expect(activity.snapshot().pending).toBe(0)
+      } finally {
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
   it.each(
     [false, true].flatMap((cached) =>
       [
@@ -968,6 +1128,9 @@ describe('automatic Admin snapshot application', () => {
       const snapshots = new EditorSnapshotLink()
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
+      )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const nextJourney = {
@@ -1477,6 +1640,9 @@ describe('automatic Admin snapshot application', () => {
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
       )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
+      )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const host: NonNullable<GetAdminJourney['journey']['host']> = {
         __typename: 'Host',
@@ -1700,6 +1866,9 @@ describe('automatic Admin snapshot application', () => {
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
       )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
+      )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const team: NonNullable<GetAdminJourney['journey']['team']> = {
         __typename: 'Team',
@@ -1894,6 +2063,9 @@ describe('automatic Admin snapshot application', () => {
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
       )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
+      )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const nextJourney: GetAdminJourney['journey'] = {
         ...initialJourney,
@@ -2082,6 +2254,9 @@ describe('automatic Admin snapshot application', () => {
       const snapshots = new EditorSnapshotLink()
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
+      )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       let savedJourney = initialJourney
@@ -2630,6 +2805,9 @@ describe('automatic Admin snapshot application', () => {
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         view.activity.snapshot(ids)
       )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        view.activity.beginRead()
+      )
       try {
         const image = startDrag()
         await waitFor(() =>
@@ -2878,6 +3056,9 @@ describe('automatic Admin snapshot application', () => {
         vi.mocked(getMutationActivity).mockImplementation((ids) =>
           view.activity.snapshot(ids)
         )
+        vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+          view.activity.beginRead()
+        )
         try {
           startDrag()
           expect(getSlider()).toHaveValue(sliderValue)
@@ -3020,6 +3201,9 @@ describe('automatic Admin snapshot application', () => {
     )
     vi.mocked(getMutationActivity).mockImplementation((ids) =>
       view.activity.snapshot(ids)
+    )
+    vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+      view.activity.beginRead()
     )
     try {
       startBlurDrag()
@@ -3308,6 +3492,9 @@ describe('automatic Admin snapshot application', () => {
       )
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         view.activity.snapshot(ids)
+      )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        view.activity.beginRead()
       )
       try {
         const input = screen.getByRole('spinbutton', {
