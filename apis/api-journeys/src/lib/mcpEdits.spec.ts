@@ -3837,6 +3837,84 @@ describe('dynamic draft and published edit owner', () => {
     }
   })
 
+  it.each([
+    { scenario: 'empty', passes: 2 },
+    { scenario: 'text-only', passes: 2 },
+    { scenario: 'withheld-media', passes: 2 },
+    { scenario: 'inspected-media', passes: 3 },
+    { scenario: 'failed-inspection', passes: 3 }
+  ] as const)(
+    'uses $passes locked planning passes per stage for $scenario history',
+    async ({ scenario, passes }) => {
+      let countPlanning = false
+      let preflightPasses = 0
+      const hooks: JourneyEditHooks = {
+        checkpoint: async (point) => {
+          if (!countPlanning) return
+          if (point === 'execution_prepared') {
+            db.mcpEditHistory.findMany.mockClear()
+            db.$queryRaw.mockClear()
+          }
+          if (point === 'before_accept')
+            preflightPasses = db.mcpEditHistory.findMany.mock.calls.length
+        }
+      }
+      const current =
+        scenario === 'empty' || scenario === 'text-only'
+          ? fixture(hooks, true)
+          : await savedImageEdit('clear', hooks)
+      const { db, invoke, edit, state } = current
+      if (scenario === 'text-only')
+        expect((await invoke(edit())).status).toBe(200)
+      const fetch = vi
+        .fn()
+        .mockRejectedValue(new Error('Unexpected inspection'))
+      if (scenario === 'inspected-media')
+        fetch.mockImplementation(async () =>
+          Response.json({ data: { requiresMediaLibrary: false } })
+        )
+      vi.stubGlobal('fetch', fetch)
+      const before = structuredClone(state())
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      let dataHash: string | undefined
+      countPlanning = true
+      for (const stage of ['read', 'output'] as const) {
+        const response = await invoke(
+          request,
+          {},
+          stage,
+          dataHash,
+          '2',
+          scenario === 'withheld-media'
+        )
+        expect(response.status).toBe(200)
+        if (stage === 'read') {
+          const { data } = await response.json()
+          const description = historyResult.parse(data)
+          expect(description.entries).toHaveLength(scenario === 'empty' ? 0 : 1)
+          if (scenario !== 'empty')
+            expect(description.entries[0].eligible).toBe(
+              scenario === 'text-only' || scenario === 'inspected-media'
+            )
+          dataHash = fingerprint(data)
+        }
+        expect(preflightPasses).toBe(passes - 1)
+        expect(db.mcpEditHistory.findMany).toHaveBeenCalledTimes(passes)
+        for (const lock of ['"McpEditNamespace"', '"Journey"'])
+          expect(
+            db.$queryRaw.mock.calls.filter(([strings]) =>
+              ('sql' in strings ? strings.sql : strings.join('')).includes(lock)
+            )
+          ).toHaveLength(passes)
+      }
+      expect(fetch).toHaveBeenCalledTimes(passes === 3 ? 2 : 0)
+      expect(state()).toEqual(before)
+    }
+  )
+
   it('keeps typography history independent of a closed Media source gate through output release', async () => {
     const { invoke, edit } = fixture({}, true)
     expect((await invoke(edit())).status).toBe(200)

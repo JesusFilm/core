@@ -1061,7 +1061,8 @@ export function createJourneyEditHandler(
             inspection.requiresMediaLibrary = undefined
           }
         }
-        result = await execute('preflight')
+        if (historyMediaInspections.size > 0)
+          result = await execute('preflight')
       }
       if (
         !result &&
