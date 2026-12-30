@@ -92,7 +92,11 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       skip: id == null || !ready
     }
   )
-  const [accessDeniedId, setAccessDeniedId] = useState<string>()
+  const [deniedFor, setDeniedFor] = useState<{ id: string; userId: string }>()
+  const accessDenied =
+    deniedFor != null &&
+    deniedFor.id === id &&
+    deniedFor.userId === signedInUserId
   const [appliedUpdate, setAppliedUpdate] = useState<JourneyUpdateNotice>()
   const [refreshFailed, setRefreshFailed] = useState(false)
   const [agentActivity, setAgentActivity] = useState<{
@@ -118,7 +122,9 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined
     let activityExpiryTimer: ReturnType<typeof setTimeout> | undefined
     let subscription: { unsubscribe: () => void } | undefined
+    let subscriptionGeneration = 0
     setLoadedFor(undefined)
+    setDeniedFor(undefined)
     setRefreshFailed(false)
     setAppliedUpdate(undefined)
     setAgentActivity(undefined)
@@ -261,7 +267,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         if (stopped) return
         if (denied(error)) {
           stopped = true
-          setAccessDeniedId(id)
+          setDeniedFor({ id, userId: activityUserId })
           subscription?.unsubscribe()
           return
         }
@@ -298,7 +304,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         clearTimeout(reconnectTimer)
         setAgentActivity(undefined)
         stopped = true
-        setAccessDeniedId(id)
+        setDeniedFor({ id, userId: activityUserId })
         subscription?.unsubscribe()
         return
       }
@@ -313,6 +319,14 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     }
     function connect(): void {
       if (stopped) return
+      const generation = ++subscriptionGeneration
+      const isActiveSubscription = (): boolean =>
+        !stopped && generation === subscriptionGeneration
+      const handleDisconnect = (error?: unknown): void => {
+        if (!isActiveSubscription()) return
+        subscriptionGeneration++
+        reconnect(error)
+      }
       subscription = client
         .subscribe<{ adminJourneyUpdate: JourneyUpdateNotice }>({
           query: ADMIN_JOURNEY_UPDATE_SUBSCRIPTION,
@@ -322,9 +336,9 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         })
         .subscribe({
           next: ({ data, error }) => {
-            if (stopped) return
+            if (!isActiveSubscription()) return
             if (error) {
-              reconnect(error)
+              handleDisconnect(error)
               return
             }
             if (!data) return
@@ -344,8 +358,8 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             recordTarget(data.adminJourneyUpdate)
             void reload()
           },
-          error: reconnect,
-          complete: () => reconnect()
+          error: handleDisconnect,
+          complete: handleDisconnect
         })
     }
     connect()
@@ -366,19 +380,18 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   const retry = useCallback(() => retryRef.current(), [])
   return {
     ...query,
-    data: ready ? query.data : undefined,
-    loading:
-      !ready && !refreshFailed && accessDeniedId !== id ? true : query.loading,
+    data: ready && !accessDenied ? query.data : undefined,
+    loading: !ready && !refreshFailed && !accessDenied ? true : query.loading,
     appliedUpdate,
     agentActive: Boolean(
       ready &&
-        accessDeniedId !== id &&
+        !accessDenied &&
         agentActivity?.id === id &&
         agentActivity.userId === signedInUserId &&
         agentActivity.active
     ),
     refreshFailed,
     retry,
-    accessDenied: accessDeniedId != null && accessDeniedId === id
+    accessDenied
   }
 }
