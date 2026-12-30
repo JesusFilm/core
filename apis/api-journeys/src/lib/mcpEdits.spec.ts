@@ -5680,6 +5680,107 @@ describe('dynamic draft and published edit owner', () => {
       }
     )
 
+    it.each(['undo', 'redo'] as const)(
+      'rejects %s of a video cover restoration after a human changes the Card to Expanded',
+      async (direction) => {
+        const { invoke, edit, state, db } = videoFixture()
+        await db.block.update({
+          where: { id: 'card' },
+          data: { fullscreen: false }
+        })
+        const attached = await invoke(
+          edit([
+            {
+              type: 'media_slot_set',
+              target: { owner: { id: 'card' }, slot: 'cover' },
+              media: { kind: 'video', source }
+            }
+          ])
+        )
+        expect(attached.status).toBe(200)
+        const { data: addition } = await attached.json()
+        const coverId = state().blocks.find(
+          ({ id }) => id === 'card'
+        )!.coverBlockId
+        let entryId: string = addition.historyId
+        const restore = (
+          tool: 'journey_undo' | 'journey_redo'
+        ): ReadRequest => ({
+          tool,
+          input: {
+            journeyId: 'journey',
+            entryId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+        if (direction === 'redo') {
+          expect((await invoke(restore('journey_undo'))).status).toBe(200)
+        } else {
+          const cleared = await invoke(
+            edit([
+              {
+                type: 'media_slot_clear',
+                target: { owner: { id: 'card' }, slot: 'cover' }
+              }
+            ])
+          )
+          expect(cleared.status).toBe(200)
+          const { data: removal } = await cleared.json()
+          entryId = removal.historyId
+        }
+        await db.block.update({
+          where: { id: 'card' },
+          data: { fullscreen: true }
+        })
+        const before = structuredClone(state())
+        const historyRequest: ReadRequest = {
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        }
+        const description = historyResult.parse(
+          (await (await invoke(historyRequest)).json()).data
+        )
+        expect(description.entries).toContainEqual(
+          expect.objectContaining({
+            entryId,
+            state: direction,
+            eligible: false
+          })
+        )
+        const tool = direction === 'undo' ? 'journey_undo' : 'journey_redo'
+        const rejected = await invoke(restore(tool))
+        expect((await rejected.json()).data.code).toBe('HISTORY_CONFLICT')
+        expect(state()).toEqual(before)
+        const after = historyResult.parse(
+          (await (await invoke(historyRequest)).json()).data
+        )
+        expect(after).toEqual(description)
+
+        await db.block.update({
+          where: { id: 'card' },
+          data: { fullscreen: false }
+        })
+        const contained = historyResult.parse(
+          (await (await invoke(historyRequest)).json()).data
+        )
+        expect(contained.entries).toContainEqual(
+          expect.objectContaining({ entryId, state: direction, eligible: true })
+        )
+        expect((await invoke(restore(tool))).status).toBe(200)
+        expect(state().blocks.find(({ id }) => id === 'card')).toMatchObject({
+          fullscreen: false,
+          coverBlockId: coverId
+        })
+        expect(state().blocks.find(({ id }) => id === coverId)).toMatchObject({
+          deletedAt: null,
+          typename: 'VideoBlock',
+          videoId: 'film'
+        })
+        expect(state().revision).toBeGreaterThan(before.revision)
+      }
+    )
+
     it('adds a ready video to a previously saved empty Contained Card', async () => {
       const { invoke, edit, state, db } = videoFixture()
       const created = await invoke(

@@ -317,7 +317,9 @@ export async function planStructureHistory(
     if (
       row.typename === 'CardBlock' &&
       row.fullscreen === true &&
-      change.presentation?.fields.includes('fullscreen') &&
+      change.fields.some((field) =>
+        ['fullscreen', 'coverBlockId'].includes(field)
+      ) &&
       [...state.blocks.values()].some(
         (child) =>
           live(child) &&
