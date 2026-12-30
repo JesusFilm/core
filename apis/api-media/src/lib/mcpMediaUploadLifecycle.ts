@@ -16,6 +16,7 @@ import {
   retainLegacyUpload,
   withUploadUserLock
 } from './mcpMediaUploadEvidence'
+import { muxAssetOutcome, muxUploadOutcome } from './mcpMuxUploadEvidence'
 
 export type { UploadObservation } from './mcpMediaUploadEvidence'
 export type UploadObserver = (
@@ -35,20 +36,16 @@ export function uploadObserver(env: NodeJS.ProcessEnv): UploadObserver {
       if (!allocation.uploadProviderId) return {}
       const upload = await getUpload(allocation.uploadProviderId, true, true)
       if (upload.id !== allocation.uploadProviderId) return {}
-      if (
-        upload.status === 'errored' ||
-        upload.status === 'cancelled' ||
-        upload.status === 'timed_out'
-      )
-        return { terminal: `mux_upload:${upload.status}` }
+      const terminal = muxUploadOutcome(upload.status)
+      if (terminal) return { terminal }
       if (upload.status !== 'asset_created' || !upload.asset_id) return {}
       assetId = upload.asset_id
     }
     try {
       const asset = await getVideo(assetId, true, true)
       if (asset.id !== assetId) return { assetId }
-      if (asset.status === 'ready' || asset.status === 'errored')
-        return { assetId, terminal: `mux_asset:${asset.status}` }
+      const terminal = muxAssetOutcome(asset.status)
+      if (terminal) return { assetId, terminal }
     } catch {
       return { assetId }
     }

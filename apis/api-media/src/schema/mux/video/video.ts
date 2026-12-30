@@ -9,6 +9,7 @@ import {
 } from '../../../lib/journeysAccess/journeysAccess'
 import { allocateMcpVideoUpload } from '../../../lib/mcpMediaUpload'
 import { retainUploadObservation } from '../../../lib/mcpMediaUploadEvidence'
+import { muxVideoUploadSource } from '../../../lib/mcpMuxUploadEvidence'
 import {
   retainMuxAssetStatus,
   retainMuxUploadStatus
@@ -674,34 +675,17 @@ builder.mutationFields((t) => ({
       if (video.mcpUpload)
         await retainUploadObservation(
           mediaRootClient,
-          {
-            id: video.id,
-            kind: 'video_upload',
-            userId: video.userId,
-            teamId: video.teamId,
-            mcpUpload: video.mcpUpload,
-            uploadProviderId: video.uploadId,
-            uploadAssetId: video.assetId
-          },
+          muxVideoUploadSource(video),
           video.assetId ? { assetId: video.assetId } : {}
         )
 
       if (video.assetId != null) {
         const deleted = await deleteVideo(video.assetId, isUserGenerated)
         if (deleted && video.mcpUpload)
-          await retainUploadObservation(
-            prisma,
-            {
-              id: video.id,
-              kind: 'video_upload',
-              userId: video.userId,
-              teamId: video.teamId,
-              mcpUpload: video.mcpUpload,
-              uploadProviderId: video.uploadId,
-              uploadAssetId: video.assetId
-            },
-            { assetId: video.assetId, terminal: 'mux_asset:deleted' }
-          )
+          await retainUploadObservation(prisma, muxVideoUploadSource(video), {
+            assetId: video.assetId,
+            terminal: 'mux_asset:deleted'
+          })
       }
 
       await prisma.muxVideo.delete({ where: { id } })

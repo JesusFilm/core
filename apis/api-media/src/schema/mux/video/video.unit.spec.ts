@@ -125,7 +125,7 @@ describe('isolated MCP video resolver decisions', () => {
     expect(retainUploadObservation).toHaveBeenCalledTimes(2)
     expect(retainUploadObservation).toHaveBeenNthCalledWith(
       1,
-      expect.anything(),
+      mediaRootClient,
       f.source,
       { assetId: 'asset' }
     )
