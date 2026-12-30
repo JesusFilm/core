@@ -15,6 +15,7 @@ on:
       - 'tools/scripts/test-mcp-unit.spec.mjs'
       - 'tools/scripts/mcp-unit-reporter.mjs'
       - 'tools/scripts/mcp-acceptance*'
+      - 'tools/scripts/mcp-connect*'
       - 'tools/scripts/mcp-operations*'
       - 'tools/scripts/mcp-release*'
       - 'tools/scripts/mcp-local*'
