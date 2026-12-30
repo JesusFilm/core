@@ -1,6 +1,7 @@
 import { getWithStaleCache } from '../cache'
 
 import { gatewaySource } from './gatewaySource'
+import { AgentsError, createAgentsService } from './service'
 import { SourceError } from './source'
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }))
@@ -134,5 +135,55 @@ describe('gatewaySource', () => {
     await expect(
       gatewaySource.listInLanguage(['missing'], '529')
     ).rejects.toThrow(SourceError)
+  })
+
+  describe('mixed-case catalog codes', () => {
+    const CATALOG = [
+      { id: '21046', bcp47: 'es-ES', name: 'Spanish, Castilian' },
+      { id: '21064', bcp47: 'pt-PT', name: 'Portuguese, Portugal' },
+      { id: '139082', bcp47: 'bn-BD', name: 'Bengali, Bangladesh' },
+      { id: '23221', bcp47: 'zh-Hant-TW', name: 'Chinese, Traditional' },
+      { id: '17760', bcp47: 'ms-pse-x-Serawai', name: 'Malay, Serawai' },
+      { id: '9', bcp47: 'TEC', name: 'Terik' }
+    ]
+
+    beforeEach(() => {
+      fetchMock.mockImplementation(async (_url, init) => {
+        const body = typeof init?.body === 'string' ? init.body : '{}'
+        const { variables } = JSON.parse(body) as {
+          variables: { code: string }
+        }
+        const languages = CATALOG.filter((l) => l.bcp47 === variables.code).map(
+          (l) => ({
+            id: l.id,
+            bcp47: l.bcp47,
+            name: [{ value: l.name, primary: true }]
+          })
+        )
+        return Response.json({ data: { languages } })
+      })
+    })
+
+    it('keeps a language the gateway returns in mixed case', async () => {
+      await expect(gatewaySource.findLanguages('es-ES')).resolves.toEqual([
+        { id: '21046', code: 'es-es', name: 'Spanish, Castilian' }
+      ])
+    })
+
+    it.each(CATALOG.map((l) => l.bcp47))(
+      'refuses %s as not_in_v1, not unknown_language',
+      async (code) => {
+        const agents = createAgentsService(gatewaySource, async () => [
+          { bcp47: 'en', name: 'English', nativeName: 'English' }
+        ])
+        const error = await agents.search({ language: code }).catch((e) => e)
+        expect(error).toBeInstanceOf(AgentsError)
+        expect((error as AgentsError).toJSON()).toMatchObject({
+          error: 'not_offered',
+          reason: 'not_in_v1',
+          language: code.toLowerCase()
+        })
+      }
+    )
   })
 })

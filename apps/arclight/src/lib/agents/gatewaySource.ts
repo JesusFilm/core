@@ -303,9 +303,10 @@ export const gatewaySource: AgentsSource = {
       LANGUAGES_QUERY,
       { code }
     )
+    const wanted = code.toLowerCase()
     return data.languages
       .map(toLanguageRef)
-      .filter((l): l is LanguageRef => l != null && l.code === code)
+      .filter((l): l is LanguageRef => l != null && l.code === wanted)
   },
 
   async listInLanguage(mediaIds, languageId) {
