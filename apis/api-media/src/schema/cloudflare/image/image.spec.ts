@@ -1162,6 +1162,12 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
   it('returns the allocated upload through the ordinary image mutation', async () => {
     const f = fixture()
     prismaMock.cloudflareImage.findUnique.mockResolvedValue(null)
+    prismaMock.cloudflareImage.create.mockImplementation(({ data }) => {
+      const record = { uploadUrl: null, ...data }
+      prismaMock.cloudflareImage.findUnique.mockResolvedValue(record as never)
+      return Promise.resolve(record) as never
+    })
+    prismaMock.mcpMediaExecution.updateMany.mockResolvedValue({ count: 1 })
     journeysPrismaMock.journey.findUnique.mockResolvedValue({
       teamId: 'team',
       team: { userTeams: [{ id: 'membership' }] }
