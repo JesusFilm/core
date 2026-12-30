@@ -94,6 +94,7 @@ describe('isolated MCP image resolver decisions', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(retainUploadObservation).mockReset()
     mcpUpload.userId = 'owner'
   })
 
@@ -156,7 +157,7 @@ describe('isolated MCP image resolver decisions', () => {
     await expect(
       remove(null, { id: image.id }, { user: context.user, currentRoles: [] })
     ).resolves.toBe(true)
-    expect(retainUploadObservation).toHaveBeenCalledOnce()
+    expect(retainUploadObservation).toHaveBeenCalledTimes(2)
     expect(prismaMock.cloudflareImage.delete).toHaveBeenCalledTimes(2)
   })
 
@@ -171,7 +172,11 @@ describe('isolated MCP image resolver decisions', () => {
       ).resolves.toBe(true)
 
       expect(provider.status).toHaveBeenCalledExactlyOnceWith(image.id)
-      expect(retainUploadObservation).not.toHaveBeenCalled()
+      expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({ id: image.id, userId: image.userId }),
+        {}
+      )
       expect(deleteImage).toHaveBeenCalledExactlyOnceWith(image.id)
     }
   )
@@ -231,11 +236,72 @@ describe('isolated MCP image resolver decisions', () => {
     ).resolves.toBe(true)
 
     expect(cloudflareUploadProvider).not.toHaveBeenCalled()
-    expect(retainUploadObservation).not.toHaveBeenCalled()
+    expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        id: image.id,
+        kind: 'image_upload',
+        userId: image.userId,
+        teamId: image.teamId,
+        mcpUpload: image.mcpUpload,
+        uploadProviderId: image.id
+      },
+      {}
+    )
+    expect(
+      vi.mocked(retainUploadObservation).mock.invocationCallOrder[0]
+    ).toBeLessThan(
+      prismaMock.cloudflareImage.delete.mock.invocationCallOrder[0]
+    )
     expect(deleteImage).not.toHaveBeenCalled()
     expect(prismaMock.cloudflareImage.delete).toHaveBeenCalledWith({
       where: { id: image.id }
     })
+  })
+
+  it('waits for the unresolved claim to commit before publisher cleanup', async () => {
+    const image = deletionFixture()
+    let committed!: () => void
+    vi.mocked(retainUploadObservation).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          committed = resolve
+        })
+    )
+    const deletion = remove(
+      null,
+      { id: image.id },
+      {
+        user: { id: 'publisher' },
+        currentRoles: ['publisher']
+      }
+    )
+    await vi.waitFor(() =>
+      expect(retainUploadObservation).toHaveBeenCalledOnce()
+    )
+    expect(prismaMock.cloudflareImage.delete).not.toHaveBeenCalled()
+    committed()
+    await expect(deletion).resolves.toBe(true)
+    expect(prismaMock.cloudflareImage.delete).toHaveBeenCalledOnce()
+  })
+
+  it('preserves the local record when publisher claim retention fails', async () => {
+    const image = deletionFixture()
+    vi.mocked(retainUploadObservation).mockRejectedValueOnce(
+      new Error('claim failed')
+    )
+    await expect(
+      remove(
+        null,
+        { id: image.id },
+        {
+          user: { id: 'publisher' },
+          currentRoles: ['publisher']
+        }
+      )
+    ).rejects.toThrow('claim failed')
+    expect(prismaMock.cloudflareImage.delete).not.toHaveBeenCalled()
+    expect(deleteImage).not.toHaveBeenCalled()
   })
 
   it('routes restricted allocation to the owning upload module', async () => {

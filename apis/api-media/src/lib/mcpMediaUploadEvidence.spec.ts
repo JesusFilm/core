@@ -10,9 +10,11 @@ import {
 import { prismaMock } from '../../test/prismaMock'
 
 import {
+  retainLegacyUpload,
   retainUndispatchedUpload,
   retainUploadObservation,
-  withUploadObservationRecovery
+  withUploadObservationRecovery,
+  withUploadUserLock
 } from './mcpMediaUploadEvidence'
 
 function fixture() {
@@ -212,6 +214,40 @@ describe('durable upload evidence', () => {
       uploadTerminal: 'cloudflare:ready'
     })
   })
+
+  it.each([false, true])(
+    'retains one unresolved legacy image claim racing its first snapshot, snapshot first: %s',
+    async (snapshotFirst) => {
+      const f = fixture()
+      f.allocations.clear()
+      const nextObservation = new Date(Date.now() + 300_000)
+      const snapshot = () =>
+        withUploadUserLock(prismaMock, f.source.userId, async (tx) => {
+          const retained = await retainLegacyUpload(tx, f.source)
+          await tx.mcpMediaLegacyUpload.update({
+            where: { kind_id: { kind: retained.kind, id: retained.id } },
+            data: { uploadNextObservationAt: nextObservation }
+          })
+        })
+      const deletion = () => retainUploadObservation(prismaMock, f.source, {})
+      await Promise.all(
+        snapshotFirst ? [snapshot(), deletion()] : [deletion(), snapshot()]
+      )
+
+      expect(f.allocations.size).toBe(0)
+      expect(f.legacy.size).toBe(1)
+      expect([...f.legacy.values()][0]).toMatchObject({
+        ...f.source,
+        uploadTerminal: null,
+        uploadNextObservationAt: nextObservation
+      })
+      expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),
+        f.source.userId
+      )
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it.each(['allocation', 'existing legacy', 'new legacy'])(
     'retains known Mux identities on %s without releasing capacity',
