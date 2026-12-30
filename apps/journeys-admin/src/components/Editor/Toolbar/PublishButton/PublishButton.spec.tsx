@@ -14,7 +14,10 @@ import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyPro
 import { GetAdminJourney } from '../../../../../__generated__/GetAdminJourney'
 import { JourneyStatus } from '../../../../../__generated__/globalTypes'
 import { PublishDraftJourney } from '../../../../../__generated__/PublishDraftJourney'
-import { getMutationActivity } from '../../../../libs/apolloClient'
+import {
+  beginMutationActivityRead,
+  getMutationActivity
+} from '../../../../libs/apolloClient'
 import { getEditorSnapshotLink } from '../../../../libs/apolloClient/apolloClient'
 import { cache as createCache } from '../../../../libs/apolloClient/cache'
 import { EditorSnapshotLink } from '../../../../libs/apolloClient/EditorSnapshotLink'
@@ -34,6 +37,7 @@ import {
 } from './PublishButton'
 
 vi.mock('../../../../libs/apolloClient', () => ({
+  beginMutationActivityRead: vi.fn(() => ({ release: () => undefined })),
   getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
 }))
 vi.mock('../../../../libs/apolloClient/apolloClient', () => ({
@@ -62,6 +66,9 @@ function RefreshingPublishButton(): ReactElement {
 
 describe('Publish across snapshot replacement', () => {
   afterEach(() => {
+    vi.mocked(beginMutationActivityRead).mockReturnValue({
+      release: () => undefined
+    })
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,
       revision: 0,
@@ -107,6 +114,9 @@ describe('Publish across snapshot replacement', () => {
       const activity = new MutationActivityLink()
       vi.mocked(getMutationActivity).mockImplementation(() =>
         activity.snapshot()
+      )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       let publishObserver: Observer<ApolloLink.Result> | undefined

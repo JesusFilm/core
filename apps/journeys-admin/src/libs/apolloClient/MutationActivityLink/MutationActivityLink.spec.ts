@@ -8,13 +8,243 @@ import { MutationQueueLink } from '../MutationQueueLink'
 import { MutationActivityLink } from './MutationActivityLink'
 
 const mutation = parse(`
-  mutation Save($id: ID, $input: SaveInput) {
-    save(id: $id, input: $input)
+  mutation Save($id: ID, $input: TypographyBlockUpdateInput) {
+    save: typographyBlockUpdate(id: $id, input: $input)
   }
 `)
 
 describe('MutationActivityLink', () => {
+  it('does not track typography content or read-only navigation references as write targets', async () => {
+    const activity = new MutationActivityLink()
+    let observer: Observer<ApolloLink.Result> | undefined
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: ApolloLink.from([
+        activity,
+        new ApolloLink(
+          () =>
+            new Observable((sink) => {
+              observer = sink
+            })
+        )
+      ])
+    })
+    const save = client.mutate({
+      mutation: parse(`mutation Update {
+        typographyBlockUpdate(id: "block-a", input: { content: "journey-b" }) { id }
+        blockUpdateNavigateToBlockAction(id: "button-a", input: { blockId: "journey-c" }) { id }
+      }`)
+    })
+    expect(activity.snapshot(new Set(['journey-b', 'journey-c'])).pending).toBe(
+      0
+    )
+    expect(activity.snapshot(new Set(['block-a', 'button-a'])).pending).toBe(1)
+    observer?.next({
+      data: {
+        typographyBlockUpdate: { id: 'block-a' },
+        blockUpdateNavigateToBlockAction: { id: 'button-a' }
+      }
+    })
+    observer?.complete()
+    await save
+    client.stop()
+  })
+
+  it('does not retain completed draft prefixes when no snapshot read needs them', async () => {
+    const activity = new MutationActivityLink()
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: ApolloLink.from([
+        activity,
+        new ApolloLink(
+          () =>
+            new Observable((observer) => {
+              observer.next({
+                data: { typographyBlockUpdate: { id: 'block-a' } }
+              })
+              observer.complete()
+            })
+        )
+      ])
+    })
+    for (let length = 1; length <= 1000; length++) {
+      await client.mutate({
+        mutation: parse(`mutation Update($content: String!) {
+          typographyBlockUpdate(id: "block-a", input: { content: $content }) { id }
+        }`),
+        variables: { content: 'x'.repeat(length) }
+      })
+    }
+    expect(activity.snapshot().pending).toBe(0)
+    expect(
+      activity.snapshot(
+        new Set([
+          'block-a',
+          ...Array.from({ length: 1000 }, (_, index) => 'x'.repeat(index + 1))
+        ])
+      ).settled
+    ).toBe(0)
+    client.stop()
+  })
+
+  it('keeps only completed targets needed by overlapping reads and clears them when all reads close', async () => {
+    const activity = new MutationActivityLink()
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: ApolloLink.from([
+        activity,
+        new ApolloLink(
+          () =>
+            new Observable((observer) => {
+              observer.next({ data: { save: true } })
+              observer.complete()
+            })
+        )
+      ])
+    })
+    const oldest = activity.beginRead()
+    await client.mutate({ mutation, variables: { id: 'old-child' } })
+    const newer = activity.beginRead()
+    const overlapping = activity.beginRead()
+    for (let length = 1; length <= 1000; length++) {
+      await client.mutate({
+        mutation,
+        variables: {
+          id: 'block-a',
+          input: { content: 'x'.repeat(length), color: 'unrelated-literal' }
+        }
+      })
+    }
+    expect(activity.snapshot()).toEqual({
+      pending: 0,
+      revision: 1001,
+      settled: 1001
+    })
+    expect(
+      activity.snapshot(
+        new Set(
+          Array.from({ length: 1000 }, (_, index) => 'x'.repeat(index + 1))
+        )
+      ).settled
+    ).toBe(0)
+    expect(activity.snapshot(new Set(['block-a'])).settled).toBe(1001)
+    expect(activity.snapshot(new Set(['unrelated-literal', 'x'])).settled).toBe(
+      0
+    )
+    oldest.release()
+    oldest.release()
+    expect(activity.snapshot(new Set(['old-child'])).settled).toBe(0)
+    newer.release()
+    expect(activity.snapshot(new Set(['block-a'])).settled).toBe(1001)
+    overlapping.release()
+    expect(
+      activity.snapshot(
+        new Set([
+          'old-child',
+          'block-a',
+          'unrelated-literal',
+          ...Array.from({ length: 1000 }, (_, index) => 'x'.repeat(index + 1))
+        ])
+      ).settled
+    ).toBe(0)
+    const nextRead = activity.beginRead()
+    expect(activity.snapshot(new Set(['block-a'])).settled).toBe(0)
+    nextRead.release()
+    client.stop()
+  })
+
   it.each([
+    {
+      name: 'a nested description translation target',
+      document: `mutation Translate($form: JourneyCustomizationDescriptionTranslateInput!) {
+        translated: journeyCustomizationDescriptionTranslate(input: $form) { id }
+      }`,
+      variables: {
+        form: {
+          journeyId: 'written-journey',
+          sourceLanguageName: 'journey-b',
+          targetLanguageName: 'authorization-team'
+        }
+      },
+      data: { translated: { id: 'written-journey' } },
+      targets: ['written-journey']
+    },
+    {
+      name: 'a nested Journey translation target',
+      document: `mutation Translate($form: JourneyAiTranslateInput!) {
+        translated: journeyAiTranslateCreate(input: $form) { id }
+      }`,
+      variables: {
+        form: {
+          journeyId: 'written-journey',
+          name: 'journey-b',
+          journeyLanguageName: 'authorization-team',
+          textLanguageId: 'journey-b',
+          textLanguageName: 'authorization-team'
+        }
+      },
+      data: { translated: { id: 'written-journey' } },
+      targets: ['written-journey']
+    },
+    {
+      name: 'nested block creation with a parent and an unrelated text value',
+      document: `mutation Create($form: TypographyBlockCreateInput!) {
+        created: typographyBlockCreate(input: $form) { id }
+      }`,
+      variables: {
+        form: {
+          id: 'written-block',
+          journeyId: 'written-journey',
+          parentBlockId: 'written-parent',
+          content: 'journey-b'
+        }
+      },
+      data: { created: { id: 'written-block' } },
+      targets: ['written-block', 'written-journey', 'written-parent']
+    },
+    {
+      name: 'a block move without tracking its read-only icon',
+      document: `mutation Move {
+        buttonBlockUpdate(id: "written-block", journeyId: "written-journey", input: { parentBlockId: "written-parent", startIconId: "journey-b", label: "authorization-team" }) { id }
+      }`,
+      variables: {},
+      data: { buttonBlockUpdate: { id: 'written-block' } },
+      targets: ['written-block', 'written-journey', 'written-parent']
+    },
+    {
+      name: 'compound position, duplication and theme targets',
+      document: `mutation Compound($positions: [StepBlockPositionUpdateInput!]!) {
+        stepBlockPositionUpdate(input: $positions) { id }
+        blockDuplicate(id: "source-block", journeyId: "written-journey", idMap: [{ oldId: "journey-b", newId: "written-copy" }]) { id }
+        journeyThemeCreate(input: { journeyId: "written-journey", bodyFont: "authorization-team" }) { id }
+      }`,
+      variables: { positions: [{ id: 'written-step', x: 10, y: 20 }] },
+      data: {
+        stepBlockPositionUpdate: [{ id: 'written-step' }],
+        blockDuplicate: [{ id: 'written-copy' }],
+        journeyThemeCreate: { id: 'new-theme' }
+      },
+      targets: [
+        'written-step',
+        'source-block',
+        'written-journey',
+        'written-copy'
+      ]
+    },
+    {
+      name: 'mutation fragments without falling back to all variables',
+      document: `mutation Fragmented($target: ID!, $text: String!) {
+        ...Writes
+        ... on Mutation { teamUpdate(id: "written-team", input: { title: $text }) { id } }
+      }
+      fragment Writes on Mutation { typographyBlockUpdate(id: $target, input: { content: $text }) { id } }`,
+      variables: { target: 'written-block', text: 'journey-b' },
+      data: {
+        typographyBlockUpdate: { id: 'written-block' },
+        teamUpdate: { id: 'written-team' }
+      },
+      targets: ['written-block', 'written-team']
+    },
     {
       name: 'an aliased Campaign creation with renamed variables',
       document: `mutation Create($form: CampaignCreateInput!) {
@@ -551,6 +781,7 @@ describe('MutationActivityLink', () => {
     'tracks write targets for $name',
     async ({ document, variables, data, targets }) => {
       const activity = new MutationActivityLink()
+      const read = activity.beginRead()
       let observer: Observer<ApolloLink.Result> | undefined
       const client = new ApolloClient({
         cache: new InMemoryCache(),
@@ -592,12 +823,14 @@ describe('MutationActivityLink', () => {
         pending: 0,
         settled: 0
       })
+      read.release()
       client.stop()
     }
   )
 
   it('combines resolved Journey context with actual mutation targets without collecting the URL as a Journey ID', async () => {
     const activity = new MutationActivityLink()
+    const read = activity.beginRead()
     let observer: Observer<ApolloLink.Result> | undefined
     const client = new ApolloClient({
       cache: new InMemoryCache(),
@@ -658,11 +891,13 @@ describe('MutationActivityLink', () => {
       pending: 0,
       settled: 0
     })
+    read.release()
     client.stop()
   })
 
   it('retains settlement for references first discovered after a write completes', async () => {
     const activity = new MutationActivityLink()
+    const read = activity.beginRead()
     let observer: Observer<ApolloLink.Result> | undefined
     const client = new ApolloClient({
       cache: new InMemoryCache(),
@@ -691,11 +926,13 @@ describe('MutationActivityLink', () => {
       pending: 0,
       settled: before.settled
     })
+    read.release()
     client.stop()
   })
 
   it('scopes pending writes and settlement to journey and nested block references', async () => {
     const activity = new MutationActivityLink()
+    const read = activity.beginRead()
     const observers: Observer<ApolloLink.Result>[] = []
     const client = new ApolloClient({
       cache: new InMemoryCache(),
@@ -715,7 +952,7 @@ describe('MutationActivityLink', () => {
     const first = client.mutate({ mutation, variables: { id: 'journey-a' } })
     const queued = client.mutate({
       mutation,
-      variables: { input: { blocks: [{ id: 'heading-b' }] } }
+      variables: { input: { parentBlockId: 'heading-b' } }
     })
     expect(observers).toHaveLength(1)
     expect(activity.snapshot(journeyA)).toMatchObject({
@@ -761,6 +998,7 @@ describe('MutationActivityLink', () => {
       settled: 3
     })
     expect(activity.snapshot()).toEqual({ pending: 0, revision: 3, settled: 3 })
+    read.release()
     client.stop()
   })
 

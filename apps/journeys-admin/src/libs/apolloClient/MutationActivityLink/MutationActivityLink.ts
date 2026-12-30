@@ -9,6 +9,20 @@ export class MutationActivityLink extends ApolloLink {
   private revision = 0
   private settled = 0
   private settledById = new Map<string, number>()
+  private reads = new Map<symbol, number>()
+
+  public beginRead(): { release: () => void } {
+    const key = Symbol()
+    this.reads.set(key, this.settled)
+    return {
+      release: () => {
+        this.reads.delete(key)
+        const oldestRead = Math.min(this.settled, ...this.reads.values())
+        for (const [id, settled] of this.settledById)
+          if (settled <= oldestRead) this.settledById.delete(id)
+      }
+    }
+  }
 
   public snapshot(ids?: ReadonlySet<string>): {
     pending: number
@@ -42,15 +56,14 @@ export class MutationActivityLink extends ApolloLink {
 
     return defer(() => {
       const references = mutationWriteReferences(operation)
-      const journeyId = operation.getContext().editorSnapshotJourneyId
-      if (typeof journeyId === 'string') references.add(journeyId)
       this.pending.add(references)
       this.revision++
       return defer(() => forward(operation)).pipe(
         finalize(() => {
           this.pending.delete(references)
           this.settled++
-          for (const id of references) this.settledById.set(id, this.settled)
+          if (this.reads.size > 0)
+            for (const id of references) this.settledById.set(id, this.settled)
         })
       )
     })
