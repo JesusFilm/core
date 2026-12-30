@@ -107,21 +107,34 @@ export async function assertOwnedIcon(
     throw new Error('HISTORY_CONFLICT')
 }
 
-export async function contentSiblings(
+/** Keep original sibling rows independent from projections and later passes. */
+export function createContentSiblingReader(
   tx: Prisma.TransactionClient,
-  journeyId: string,
-  cardId: string,
+  journeyId: string
+) {
+  const originals = new Map<string, readonly ContentBlock[]>()
+  return async (parentId: string): Promise<readonly ContentBlock[]> => {
+    const cached = originals.get(parentId)
+    if (cached) return cached
+    const blocks = await tx.block.findMany({
+      where: { journeyId, parentBlockId: parentId, deletedAt: null }
+    })
+    const original = Object.freeze(
+      blocks.map((block) => Object.freeze({ ...block }))
+    )
+    originals.set(parentId, original)
+    return original
+  }
+}
+
+export function contentSiblings(
+  original: readonly ContentBlock[],
+  parentId: string,
   projected: ReadonlyMap<string, ContentBlock>
 ) {
-  const siblings = new Map(
-    (
-      await tx.block.findMany({
-        where: { journeyId, parentBlockId: cardId, deletedAt: null }
-      })
-    ).map((block) => [block.id, block as ContentBlock])
-  )
+  const siblings = new Map(original.map((block) => [block.id, block]))
   for (const [id, block] of projected)
-    if (block.parentBlockId === cardId) siblings.set(id, block)
+    if (block.parentBlockId === parentId) siblings.set(id, block)
   return [...siblings.values()].filter((block) => !block.deletedAt)
 }
 
@@ -193,6 +206,7 @@ export async function planContent(
 ) {
   const plans: ContentPlan[] = []
   const projected = new Map<string, ContentBlock>()
+  const originalSiblings = createContentSiblingReader(tx, journeyId)
   const affectedCards = new Map<string, ContentBlock>()
   const requestedWrites = new Map<string, Set<PresentationField>>()
   // Track requested fields before no-op filtering. Internal defaults and sibling
@@ -279,7 +293,11 @@ export async function planContent(
     if (command.type === 'block_add') {
       if (idMap[command.key]) throw new Error('VALIDATION_FAILED')
       affectedCards.set(block.id, block)
-      const siblings = await contentSiblings(tx, journeyId, block.id, projected)
+      const siblings = contentSiblings(
+        await originalSiblings(block.id),
+        block.id,
+        projected
+      )
       const ordered = siblings
         .filter((item) => item.parentOrder !== null)
         .sort((a, b) => a.parentOrder! - b.parentOrder!)
@@ -519,11 +537,12 @@ export async function planContent(
     })
   }
   for (const card of affectedCards.values()) {
+    const original = await originalSiblings(card.id)
     if (
       hasForegroundVideoConflict(
         card.coverBlockId,
-        await contentSiblings(tx, journeyId, card.id, projected),
-        await contentSiblings(tx, journeyId, card.id, new Map())
+        contentSiblings(original, card.id, projected),
+        original
       )
     )
       throw new Error('VALIDATION_FAILED')

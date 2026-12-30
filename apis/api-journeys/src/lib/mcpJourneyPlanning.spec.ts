@@ -99,7 +99,142 @@ function fixture() {
 }
 
 describe('Journey edit planning', () => {
-  it('rejects spacer redo beside a later standalone video before writing', async () => {
+  it('reads Card siblings once per forward pass for multiple additions', async () => {
+    const { tx, journey, blocks } = fixture()
+    const commands: EditInput['commands'] = [
+      {
+        type: 'block_add',
+        key: 'first',
+        cardId: 'card',
+        placement: { position: 'before', blockId: 'text' },
+        block: { kind: 'spacer' }
+      },
+      {
+        type: 'block_add',
+        key: 'second',
+        cardId: 'card',
+        placement: { position: 'end' },
+        block: { kind: 'spacer' }
+      }
+    ]
+    await planJourneyEdit(tx, journey, { commands })
+    expect(tx.block.findMany).toHaveBeenCalledTimes(1)
+    expect(tx.block.findMany).toHaveBeenLastCalledWith({
+      where: { journeyId: 'journey', parentBlockId: 'card', deletedAt: null }
+    })
+    expect(blocks[2].parentOrder).toBe(0)
+
+    const commit = await planJourneyEdit(tx, journey, { commands })
+    expect(tx.block.findMany).toHaveBeenCalledTimes(2)
+    const saved = await commit.execute()
+    expect(
+      blocks.filter(({ parentBlockId }) => parentBlockId === 'card')
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: saved.receiptFields.idMap.first,
+          parentOrder: 0
+        }),
+        expect.objectContaining({ id: 'text', parentOrder: 1 }),
+        expect.objectContaining({
+          id: saved.receiptFields.idMap.second,
+          parentOrder: 2
+        })
+      ])
+    )
+  })
+
+  it('reads Card siblings once per history pass for multiple restorations and submit-role checks', async () => {
+    const { tx, journey, blocks } = fixture()
+    blocks[2].typename = 'TextResponseBlock'
+    const creation = await planJourneyEdit(tx, journey, {
+      commands: [
+        {
+          type: 'block_add',
+          key: 'spacer',
+          cardId: 'card',
+          placement: { position: 'before', blockId: 'text' },
+          block: { kind: 'spacer' }
+        },
+        ...['first', 'second'].map((key) => ({
+          type: 'block_add' as const,
+          key,
+          cardId: 'card',
+          placement: { position: 'end' as const },
+          block: { kind: 'button' as const, label: key }
+        }))
+      ]
+    })
+    const saved = await creation.execute()
+    const entry = history(saved.changes)
+    const siblingReads = () =>
+      tx.block.findMany.mock.calls.filter(
+        ([args]) => args?.where?.parentBlockId === 'card'
+      ).length
+    for (const direction of ['undo', 'redo'] as const) {
+      tx.block.findMany.mockClear()
+      await planJourneyEdit(tx, journey, { entry, direction })
+      expect(siblingReads()).toBe(1)
+      const commit = await planJourneyEdit(tx, journey, { entry, direction })
+      expect(siblingReads()).toBe(2)
+      await commit.execute()
+      expect(blocks[2].parentOrder).toBe(direction === 'undo' ? 0 : 1)
+    }
+    expect(
+      blocks.find(({ id }) => id === saved.receiptFields.idMap.first)
+    ).toMatchObject({
+      deletedAt: null,
+      submitEnabled: true
+    })
+    expect(
+      blocks.find(({ id }) => id === saved.receiptFields.idMap.second)
+    ).toMatchObject({
+      deletedAt: null,
+      submitEnabled: false
+    })
+  })
+
+  it('preserves content edits and history on an existing legacy mixed Card', async () => {
+    const { tx, journey, blocks } = fixture()
+    blocks.push({
+      ...emptyBlock('journey', 'VideoBlock', 'video'),
+      parentBlockId: 'card',
+      parentOrder: 1
+    } as unknown as (typeof blocks)[number])
+    const creation = await planJourneyEdit(tx, journey, {
+      commands: [
+        { type: 'typography_set', blockId: 'text', content: 'Updated' }
+      ]
+    })
+    const saved = await creation.execute()
+    expect(blocks[2].content).toBe('Updated')
+    for (const direction of ['undo', 'redo'] as const) {
+      const plan = await planJourneyEdit(tx, journey, {
+        entry: history(saved.changes),
+        direction
+      })
+      await plan.execute()
+      expect(blocks[2].content).toBe(
+        direction === 'undo' ? 'Original' : 'Updated'
+      )
+      expect(blocks[3]).toMatchObject({ deletedAt: null, parentOrder: 1 })
+    }
+    await expect(
+      planJourneyEdit(tx, journey, {
+        commands: [
+          {
+            type: 'block_add',
+            key: 'spacer',
+            cardId: 'card',
+            placement: { position: 'end' },
+            block: { kind: 'spacer' }
+          }
+        ]
+      })
+    ).rejects.toThrow('VALIDATION_FAILED')
+  })
+
+  it('rejects spacer redo beside a video added after history preflight before writing', async () => {
     const { tx, journey, blocks } = fixture()
     const creation = await planJourneyEdit(tx, journey, {
       commands: [
@@ -119,6 +254,8 @@ describe('Journey edit planning', () => {
       direction: 'undo'
     })
     await undo.execute()
+    await planJourneyEdit(tx, journey, { entry, direction: 'redo' })
+    tx.block.findMany.mockClear()
     blocks[2].deletedAt = new Date()
     blocks.push({
       ...emptyBlock('journey', 'VideoBlock', 'video'),
@@ -133,6 +270,7 @@ describe('Journey edit planning', () => {
     ).rejects.toMatchObject({ code: 'HISTORY_CONFLICT' })
     expect(blocks).toEqual(before)
     expect(tx.block.update).not.toHaveBeenCalled()
+    expect(tx.block.findMany).toHaveBeenCalledTimes(1)
   })
 
   it.each([false, true])(

@@ -21,6 +21,7 @@ import {
   checkCardLayout,
   contentParents,
   contentSiblings,
+  createContentSiblingReader,
   createdState,
   hasForegroundVideoConflict
 } from './mcpContent'
@@ -154,6 +155,7 @@ export async function planHistory(
   const inverses =
     direction === 'undo' ? [...parsed.data].reverse() : parsed.data
   const projected = new Map<string, Block>()
+  const originalSiblings = createContentSiblingReader(tx, journeyId)
   const plans: ContentPlan[] = []
   const orderedParents = new Set<string>()
   for (const inverse of inverses) {
@@ -233,9 +235,8 @@ export async function planHistory(
           block.typename === 'ButtonBlock' &&
           block.submitEnabled === true
         ) {
-          const siblings = await contentSiblings(
-            tx,
-            journeyId,
+          const siblings = contentSiblings(
+            await originalSiblings(inverse.parent.cardId),
             inverse.parent.cardId,
             projected
           )
@@ -379,7 +380,8 @@ export async function planHistory(
   // Check the completed projection: shifted and revived siblings can both
   // collide with later human additions, while intermediate positions may overlap.
   for (const parentId of orderedParents) {
-    const siblings = await contentSiblings(tx, journeyId, parentId, projected)
+    const original = await originalSiblings(parentId)
+    const siblings = contentSiblings(original, parentId, projected)
     const parent =
       projected.get(parentId) ??
       (await tx.block.findUnique({
@@ -387,11 +389,7 @@ export async function planHistory(
       }))
     if (
       parent?.typename === 'CardBlock' &&
-      hasForegroundVideoConflict(
-        parent.coverBlockId,
-        siblings,
-        await contentSiblings(tx, journeyId, parentId, new Map())
-      )
+      hasForegroundVideoConflict(parent.coverBlockId, siblings, original)
     )
       throw new Error('HISTORY_CONFLICT')
     const positions = new Set<number>()

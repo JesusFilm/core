@@ -5180,6 +5180,57 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().revision).toBe(1n)
   })
 
+  it.each([false, true])(
+    'reads siblings independently in preflight and commit, late video: %s',
+    async (lateVideo) => {
+      const { db, invoke, edit, state } = fixture({
+        checkpoint: async (point) => {
+          if (point !== 'after_accept') return
+          expect(siblingReads()).toBe(1)
+          if (lateVideo)
+            state().blocks.push({
+              ...emptyBlock('journey', 'VideoBlock', 'late-video'),
+              parentBlockId: 'card',
+              parentOrder: 2
+            } as unknown as Block)
+        }
+      })
+      const siblingReads = () =>
+        db.block.findMany.mock.calls.filter(
+          ([args]) => args?.where?.parentBlockId === 'card'
+        ).length
+      const response = await invoke(
+        edit(
+          ['first', 'second'].map((key) => ({
+            type: 'block_add',
+            key,
+            cardId: 'card',
+            placement: { position: 'end' },
+            block: { kind: 'spacer' }
+          }))
+        )
+      )
+      expect(siblingReads()).toBe(2)
+      expect(response.status).toBe(lateVideo ? 403 : 200)
+      if (lateVideo) {
+        expect(await response.json()).toMatchObject({
+          error: 'VALIDATION_FAILED'
+        })
+        expect(state().revision).toBe(1n)
+        expect(state().history).toHaveLength(0)
+        expect(
+          state().blocks.some(({ typename }) => typename === 'SpacerBlock')
+        ).toBe(false)
+        return
+      }
+      expect(state().revision).toBe(3n)
+      expect(state().history).toHaveLength(1)
+      expect(
+        state().blocks.filter(({ typename }) => typename === 'SpacerBlock')
+      ).toHaveLength(2)
+    }
+  )
+
   it('rechecks eligibility and revision after acceptance and owning lock waits', async () => {
     let change: () => Promise<void> = async () => undefined
     const { db, journey, invoke, edit, state } = fixture({
