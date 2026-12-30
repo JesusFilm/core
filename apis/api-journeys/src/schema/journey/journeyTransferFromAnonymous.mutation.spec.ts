@@ -2,13 +2,14 @@ import { ExecutionResult } from 'graphql'
 import { type MockedFunction, vi } from 'vitest'
 
 import { UserJourneyRole, UserTeamRole } from '@core/prisma/journeys/client'
-import { getUserFromPayload } from '@core/yoga/firebaseClient'
+import { auth, getUserFromPayload } from '@core/yoga/firebaseClient'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
 
 vi.mock('@core/yoga/firebaseClient', () => ({
+  auth: { verifyIdToken: vi.fn() },
   getUserFromPayload: vi.fn()
 }))
 
@@ -29,8 +30,16 @@ const mockGetUserFromPayload = getUserFromPayload as MockedFunction<
 >
 
 const JOURNEY_TRANSFER_MUTATION = graphql(`
-  mutation JourneyTransferFromAnonymous($journeyId: ID!, $teamId: ID) {
-    journeyTransferFromAnonymous(journeyId: $journeyId, teamId: $teamId) {
+  mutation JourneyTransferFromAnonymous(
+    $journeyId: ID!
+    $teamId: ID
+    $guestToken: String
+  ) {
+    journeyTransferFromAnonymous(
+      journeyId: $journeyId
+      teamId: $teamId
+      guestToken: $guestToken
+    ) {
       id
     }
   }
@@ -89,12 +98,20 @@ describe('journeyTransferFromAnonymous', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetUserFromPayload.mockReturnValue(mockUser)
+    mockVerifiedToken('anonUserId')
     prismaMock.userRole.findUnique.mockResolvedValue({
       id: 'userRoleId',
       userId: mockUser.id,
       roles: []
     })
   })
+
+  function mockVerifiedToken(uid: string, provider = 'anonymous'): void {
+    vi.mocked(auth.verifyIdToken).mockResolvedValue({
+      uid,
+      firebase: { sign_in_provider: provider }
+    } as any)
+  }
 
   function makeTxMock(targetTeamId = 'targetTeamId') {
     return {
@@ -133,7 +150,11 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId', teamId: 'targetTeamId' }
+      variables: {
+        journeyId: 'journeyId',
+        teamId: 'targetTeamId',
+        guestToken: 'guestToken'
+      }
     })) as ExecutionResult<{
       journeyTransferFromAnonymous: { id: string }
     }>
@@ -161,7 +182,7 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId' }
+      variables: { journeyId: 'journeyId', guestToken: 'guestToken' }
     })) as ExecutionResult<{
       journeyTransferFromAnonymous: { id: string }
     }>
@@ -250,7 +271,7 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId' }
+      variables: { journeyId: 'journeyId', guestToken: 'guestToken' }
     })) as ExecutionResult<{
       journeyTransferFromAnonymous: { id: string }
     }>
@@ -268,7 +289,7 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId' }
+      variables: { journeyId: 'journeyId', guestToken: 'guestToken' }
     })) as ExecutionResult
 
     expect(result.errors).toBeDefined()
@@ -289,7 +310,11 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId', teamId: 'invalidTeamId' }
+      variables: {
+        journeyId: 'journeyId',
+        teamId: 'invalidTeamId',
+        guestToken: 'guestToken'
+      }
     })) as ExecutionResult<{
       journeyTransferFromAnonymous: { id: string }
     }>
@@ -303,6 +328,35 @@ describe('journeyTransferFromAnonymous', () => {
     )
   })
 
+  it.each([
+    ['no guest token', undefined, (): void => undefined],
+    ['a token of another guest', 'token', () => mockVerifiedToken('otherId')],
+    [
+      'a token of a permanent account',
+      'token',
+      () => mockVerifiedToken('anonUserId', 'password')
+    ],
+    [
+      'an invalid token',
+      'token',
+      () =>
+        vi.mocked(auth.verifyIdToken).mockRejectedValue(new Error('expired'))
+    ]
+  ])('should refuse a transfer with %s', async (_case, guestToken, setUp) => {
+    setUp()
+    prismaMock.journey.findUnique.mockResolvedValue(mockJourney as any)
+    mockPrismaUsers.user.findFirst.mockResolvedValue({ email: null })
+    prismaMock.userTeam.findFirst.mockResolvedValue(mockUserTeam)
+
+    const result = (await authClient({
+      document: JOURNEY_TRANSFER_MUTATION,
+      variables: { journeyId: 'journeyId', guestToken }
+    })) as ExecutionResult
+
+    expect(result.errors?.[0].extensions?.code).toBe('FORBIDDEN')
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+  })
+
   it('should return error if user has no teams', async () => {
     prismaMock.journey.findUnique.mockResolvedValue(mockJourney as any)
     mockPrismaUsers.user.findFirst.mockResolvedValue({ email: null })
@@ -310,7 +364,7 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId' }
+      variables: { journeyId: 'journeyId', guestToken: 'guestToken' }
     })) as ExecutionResult
 
     expect(result.errors).toBeDefined()
@@ -328,7 +382,11 @@ describe('journeyTransferFromAnonymous', () => {
 
     await authClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId', teamId: 'targetTeamId' }
+      variables: {
+        journeyId: 'journeyId',
+        teamId: 'targetTeamId',
+        guestToken: 'guestToken'
+      }
     })
 
     expect(txMock.userTeam.deleteMany).not.toHaveBeenCalled()
@@ -340,7 +398,7 @@ describe('journeyTransferFromAnonymous', () => {
 
     const result = (await publicClient({
       document: JOURNEY_TRANSFER_MUTATION,
-      variables: { journeyId: 'journeyId' }
+      variables: { journeyId: 'journeyId', guestToken: 'guestToken' }
     })) as ExecutionResult
 
     expect(result.errors).toBeDefined()

@@ -5672,7 +5672,15 @@ type Mutation {
   journeyFeature(id: ID!, feature: Boolean!): Journey
   journeyPublish(id: ID!): Journey
   journeyTemplate(id: ID!, input: JourneyTemplateInput!): Journey!
-  journeyTransferFromAnonymous(journeyId: ID!, teamId: ID): Journey!
+  journeyTransferFromAnonymous(
+    journeyId: ID!
+    teamId: ID
+
+    """
+    Firebase ID token of the guest who owns the journey. Required unless the caller already owns it.
+    """
+    guestToken: String
+  ): Journey!
   journeyUpdate(id: ID!, input: JourneyUpdateInput!): Journey!
   journeysArchive(ids: [ID!]!): [Journey]!
   journeysDelete(ids: [ID!]!): [Journey]!

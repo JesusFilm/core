@@ -6,10 +6,20 @@ import {
   prisma
 } from '@core/prisma/journeys/client'
 import { prisma as prismaUsers } from '@core/prisma/users/client'
+import { auth } from '@core/yoga/firebaseClient'
 
 import { builder } from '../builder'
 
 import { JourneyRef } from './journey'
+
+async function isGuestToken(token: string, userId: string): Promise<boolean> {
+  try {
+    const { uid, firebase } = await auth.verifyIdToken(token)
+    return uid === userId && firebase.sign_in_provider === 'anonymous'
+  } catch {
+    return false
+  }
+}
 
 builder.mutationField('journeyTransferFromAnonymous', (t) =>
   t.withAuth({ isAuthenticated: true }).prismaField({
@@ -17,9 +27,19 @@ builder.mutationField('journeyTransferFromAnonymous', (t) =>
     nullable: false,
     args: {
       journeyId: t.arg({ type: 'ID', required: true }),
-      teamId: t.arg({ type: 'ID', required: false })
+      teamId: t.arg({ type: 'ID', required: false }),
+      guestToken: t.arg.string({
+        required: false,
+        description:
+          'Firebase ID token of the guest who owns the journey. Required unless the caller already owns it.'
+      })
     },
-    resolve: async (query, _parent, { journeyId, teamId }, context) => {
+    resolve: async (
+      query,
+      _parent,
+      { journeyId, teamId, guestToken },
+      context
+    ) => {
       const journey = await prisma.journey.findUnique({
         where: { id: journeyId },
         include: {
@@ -46,6 +66,16 @@ builder.mutationField('journeyTransferFromAnonymous', (t) =>
       const alreadyOwns = ownerUserJourney.userId === context.user.id
 
       if (!alreadyOwns) {
+        if (
+          guestToken == null ||
+          !(await isGuestToken(guestToken, ownerUserJourney.userId))
+        ) {
+          throw new GraphQLError(
+            'The guest session that owns the journey is required to transfer it',
+            { extensions: { code: 'FORBIDDEN' } }
+          )
+        }
+
         const ownerUser = await prismaUsers.user.findFirst({
           where: { userId: ownerUserJourney.userId },
           select: { email: true }

@@ -23,6 +23,7 @@ import {
   JourneyPublishVariables
 } from '../../../../__generated__/JourneyPublish'
 import { getFirebaseAuth } from '../../../libs/auth'
+import { setPendingGuestToken } from '../../../libs/pendingGuestJourney'
 
 import { JOURNEY_PUBLISH, RegisterPage } from './RegisterPage'
 
@@ -51,6 +52,7 @@ vi.mock('../../../libs/auth', () => ({
 
 vi.mock('../../../libs/pendingGuestJourney', () => ({
   getPendingGuestJourney: vi.fn(() => null),
+  setPendingGuestToken: vi.fn().mockResolvedValue(undefined),
   clearPendingGuestJourney: vi.fn()
 }))
 
@@ -297,6 +299,9 @@ describe('PasswordPage', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Sign Up' }))
 
+    await waitFor(() => {
+      expect(setPendingGuestToken).toHaveBeenCalledWith(anonymousUser)
+    })
     await waitFor(() => {
       expect(mockSignInWithEmailAndPassword).toHaveBeenCalledWith(
         expect.anything(),

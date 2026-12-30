@@ -165,6 +165,9 @@ export function createApolloClient(token?: string): ApolloClient {
   const sseLink = new SSELink(gatewayUrl)
 
   const authLink = new SetContextLink(async ({ headers }) => {
+    // Without a server session, only the browser knows about a guest, and
+    // Firebase restores them asynchronously after a page load.
+    if (!ssrMode && token == null) await getFirebaseAuth().authStateReady()
     const firebaseToken = ssrMode
       ? token
       : ((await getFirebaseAuth().currentUser?.getIdToken()) ?? token)

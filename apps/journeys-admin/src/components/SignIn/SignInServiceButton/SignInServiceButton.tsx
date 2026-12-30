@@ -22,7 +22,10 @@ import { GoogleIcon } from '@core/shared/ui/icons/GoogleIcon'
 import { OktaIcon } from '@core/shared/ui/icons/OktaIcon'
 
 import { getFirebaseAuth, login, loginWithCredential } from '../../../libs/auth'
-import { getPendingGuestJourney } from '../../../libs/pendingGuestJourney'
+import {
+  getPendingGuestJourney,
+  setPendingGuestToken
+} from '../../../libs/pendingGuestJourney'
 import { JOURNEY_PUBLISH } from '../RegisterPage/RegisterPage'
 import { getJourneyIdFromRedirect } from '../utils'
 
@@ -117,6 +120,7 @@ export function SignInServiceButton({
     auth: Auth,
     oauthCredential: OAuthCredential
   ): Promise<void> {
+    await setPendingGuestToken(auth.currentUser)
     const userCredential = await signInWithCredential(auth, oauthCredential)
     const idToken = await userCredential.user.getIdToken()
     await login(idToken)

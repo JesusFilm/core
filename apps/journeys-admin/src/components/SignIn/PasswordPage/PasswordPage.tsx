@@ -17,7 +17,10 @@ import { ReactElement, useState } from 'react'
 import { InferType, object, string } from 'yup'
 
 import { getFirebaseAuth, login, loginWithCredential } from '../../../libs/auth'
-import { getPendingGuestJourney } from '../../../libs/pendingGuestJourney'
+import {
+  getPendingGuestJourney,
+  setPendingGuestToken
+} from '../../../libs/pendingGuestJourney'
 import { PageProps } from '../types'
 
 export function PasswordPage({
@@ -53,6 +56,7 @@ export function PasswordPage({
   ): Promise<void> {
     try {
       if (auth.currentUser?.isAnonymous === true) {
+        await setPendingGuestToken(auth.currentUser)
         await firebaseSignOut(auth)
       }
 

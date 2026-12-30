@@ -1237,7 +1237,14 @@ type Mutation @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS
   journeyFeature(id: ID!, feature: Boolean!) : Journey @join__field(graph: API_JOURNEYS_MODERN) 
   journeyPublish(id: ID!) : Journey @join__field(graph: API_JOURNEYS_MODERN) 
   journeyTemplate(id: ID!, input: JourneyTemplateInput!) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
-  journeyTransferFromAnonymous(journeyId: ID!, teamId: ID) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
+  journeyTransferFromAnonymous(
+    journeyId: ID!
+    teamId: ID
+    """
+    Firebase ID token of the guest who owns the journey. Required unless the caller already owns it.
+    """
+    guestToken: String
+  ): Journey! @join__field(graph: API_JOURNEYS_MODERN) 
   journeyUpdate(id: ID!, input: JourneyUpdateInput!) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
   journeysArchive(ids: [ID!]!) : [Journey]! @join__field(graph: API_JOURNEYS_MODERN) 
   journeysDelete(ids: [ID!]!) : [Journey]! @join__field(graph: API_JOURNEYS_MODERN) 

@@ -11,7 +11,7 @@ import { createClient } from 'graphql-sse'
 import { EMPTY } from 'rxjs'
 import { type Mock, type MockedFunction } from 'vitest'
 
-import { logout } from '../auth/firebase'
+import { getFirebaseAuth, logout } from '../auth/firebase'
 
 import {
   SSELink,
@@ -25,6 +25,7 @@ vi.mock('graphql-sse', () => ({
 }))
 
 vi.mock('../auth/firebase', () => ({
+  getFirebaseAuth: vi.fn(),
   logout: vi.fn().mockResolvedValue(undefined)
 }))
 
@@ -72,6 +73,66 @@ describe('createApolloClient', () => {
     expect(client).toBeDefined()
     expect(client.link).toBeDefined()
     expect(client.cache).toBeDefined()
+  })
+})
+
+describe('createApolloClient authorization', () => {
+  const query = gql`
+    query Ping {
+      ping
+    }
+  `
+  const mockFetch = vi.fn()
+  let restoreGuest: () => void
+  let authStateReady: Mock
+
+  beforeEach(() => {
+    mockFetch.mockReset().mockResolvedValue(
+      new Response(JSON.stringify({ data: { ping: 'pong' } }), {
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    vi.stubGlobal('fetch', mockFetch)
+    const auth: { currentUser: unknown; authStateReady: Mock } = {
+      currentUser: null,
+      authStateReady: vi.fn()
+    }
+    const restored = new Promise<void>((resolve) => {
+      restoreGuest = () => {
+        auth.currentUser = { getIdToken: async () => 'guest-token' }
+        resolve()
+      }
+    })
+    authStateReady = auth.authStateReady.mockReturnValue(restored)
+    vi.mocked(getFirebaseAuth).mockReturnValue(
+      auth as unknown as ReturnType<typeof getFirebaseAuth>
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function sentAuthorization(): string | undefined {
+    return mockFetch.mock.calls[0][1].headers.authorization
+  }
+
+  it('waits for the browser to restore a guest without a server token', async () => {
+    const request = createApolloClient().query({ query })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(mockFetch).not.toHaveBeenCalled()
+
+    restoreGuest()
+    await request
+
+    expect(sentAuthorization()).toBe('JWT guest-token')
+  })
+
+  it('does not wait when it has a server token', async () => {
+    await createApolloClient('server-token').query({ query })
+
+    expect(authStateReady).not.toHaveBeenCalled()
+    expect(sentAuthorization()).toBe('JWT server-token')
   })
 })
 
