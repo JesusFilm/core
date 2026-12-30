@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { z } from 'zod'
 
-import type { PrismaClient } from '@core/prisma/media/client'
+import type { McpMediaExecution, PrismaClient } from '@core/prisma/media/client'
 import { fingerprint, postJson } from '@core/yoga/mcp/readContract'
 
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
@@ -25,7 +25,12 @@ export function createUploadExecutor(
     const receipt = await db.mcpMediaExecution.findUniqueOrThrow({
       where: { id }
     })
-    if (!['upload_settled', 'upload_fenced'].includes(receipt.status)) return
+    if (
+      !['upload_settled', 'upload_fenced', 'upload_abandoned'].includes(
+        receipt.status
+      )
+    )
+      return
     const evidence = z
       .object({
         undispatched: z.literal(true),
@@ -41,9 +46,10 @@ export function createUploadExecutor(
       .safeParse(receipt.staging)
     if (evidence.success)
       await retainUndispatchedUpload(db, evidence.data.uploadClaim)
-    z.object({ settled: z.literal(true) }).parse(
-      await authority('settle', { permitId: id })
-    )
+    if (receipt.status !== 'upload_abandoned')
+      z.object({ settled: z.literal(true) }).parse(
+        await authority('settle', { permitId: id })
+      )
     await db.mcpMediaExecution.update({
       where: { id },
       data: { reportedAt: new Date() }
@@ -130,6 +136,40 @@ export function createUploadExecutor(
       await report(id)
     }
   }
+  async function recoverReceipt(receipt: McpMediaExecution) {
+    if (
+      (['upload_reserved', 'upload_prepared'].includes(receipt.status) &&
+        receipt.createdAt.getTime() + 120000 <= Date.now()) ||
+      (receipt.status === 'upload_sending' &&
+        (await mediaExecutorStopped(receipt.executor)))
+    ) {
+      // A CAS fences an unsent callback. A sending callback additionally
+      // requires positive process/task termination, never elapsed time.
+      await db.mcpMediaExecution.updateMany({
+        where: { id: receipt.id, status: receipt.status },
+        data: {
+          status:
+            receipt.status === 'upload_reserved'
+              ? 'upload_abandoned'
+              : 'upload_fenced',
+          completedAt: new Date(),
+          ...(['upload_reserved', 'upload_prepared'].includes(receipt.status)
+            ? {
+                staging: {
+                  ...(receipt.staging &&
+                  typeof receipt.staging === 'object' &&
+                  !Array.isArray(receipt.staging)
+                    ? receipt.staging
+                    : {}),
+                  undispatched: true
+                }
+              }
+            : {})
+        }
+      })
+    }
+    await report(receipt.id)
+  }
   async function recover() {
     let after: string | undefined
     while (true) {
@@ -138,6 +178,8 @@ export function createUploadExecutor(
           reportedAt: null,
           status: {
             in: [
+              'upload_reserved',
+              'upload_abandoned',
               'upload_prepared',
               'upload_sending',
               'upload_settled',
@@ -151,37 +193,8 @@ export function createUploadExecutor(
       })
       if (!pending.length) return
       after = pending[pending.length - 1].id
-      for (const receipt of pending) {
-        if (
-          (receipt.status === 'upload_prepared' &&
-            receipt.createdAt.getTime() + 120000 <= Date.now()) ||
-          (receipt.status === 'upload_sending' &&
-            (await mediaExecutorStopped(receipt.executor)))
-        ) {
-          // A CAS fences an unsent callback. A sending callback additionally
-          // requires positive process/task termination, never elapsed time.
-          await db.mcpMediaExecution.updateMany({
-            where: { id: receipt.id, status: receipt.status },
-            data: {
-              status: 'upload_fenced',
-              completedAt: new Date(),
-              ...(receipt.status === 'upload_prepared'
-                ? {
-                    staging: {
-                      ...(receipt.staging &&
-                      typeof receipt.staging === 'object' &&
-                      !Array.isArray(receipt.staging)
-                        ? receipt.staging
-                        : {}),
-                      undispatched: true
-                    }
-                  }
-                : {})
-            }
-          })
-        }
-        await report(receipt.id)
-      }
+      for (const receipt of pending)
+        await recoverReceipt(receipt).catch(() => undefined)
       if (pending.length < 100) return
     }
   }

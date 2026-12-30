@@ -14,13 +14,22 @@ for uploads whose original idempotency key was never recorded. Provider
 outcomes include `mux_upload:timed_out` and `mux_asset:ready`. Neither cleanup
 nor replay clears these fields.
 
+Each fresh allocation and ordinary asset also commit an `upload_reserved`
+receipt in the existing executor journal. The receipt retains the original
+claim before authority preparation or executor creation. The provider callback
+must win the `upload_reserved` to `upload_dispatched` compare-and-set before
+sending. Recovery can fence a reservation after two minutes by changing it to
+`upload_abandoned`. A delayed original callback then cannot send. This receipt
+has no authority permit to settle.
+
 `executor:undispatched` records a positive fence before the provider callback
 can run. The live caller records this outcome when its callback was never
-entered. The executor journal retains the original claim and an explicit
-undispatched flag when its prepared-state CAS fences the callback, so recovery
-can retry the evidence write. Fencing a sending executor does not establish
-that no provider work began. Such work still needs provider evidence. Every
-claim remains available for exact replay and cannot dispatch again.
+entered. Both an abandoned reservation and a fenced prepared executor retain
+the original claim and an explicit undispatched flag, so recovery can retry
+the evidence write. Fencing a sending executor does not establish that no
+provider work began. Such work still needs provider evidence, including when
+the process stops after the dispatch transition but before a response. Every
+claim remains spent and cannot dispatch again.
 
 Image completion and Mux status retain authenticated provider confirmations
 under the same user lock before ordinary completion writes, playable checks
@@ -137,3 +146,25 @@ private Git directory, outside the unit inventory. No real provider was called.
 Real Cloudflare/Mux qualification, assembled service authorization, browser and
 Claude/ChatGPT checks remain with the Round 2 coordinator under #11248 and the
 promotion checklist in #11177.
+
+## Local verification for issue #11333
+
+Controlled allocation and executor units cover reservation loss before executor
+creation, prepared-executor recovery, delayed original callbacks, competing
+dispatch and recovery transitions, retrying an evidence write, original-key
+replay, restored capacity and ambiguous provider sends. The reservation journal
+write runs in the same source transaction as the ordinary asset and allocation.
+No schema or GraphQL contract changes are required.
+
+A disposable PostgreSQL observation in `media_issue_11333_recovery_20261230`
+ran production reservation, dispatch and recovery code with controlled team,
+authority, provider and executor-liveness responses. It confirmed that two
+reservations lost before executor creation release both slots, late callbacks
+before and after executor creation cannot send, original keys stay spent,
+uncertain sends remain charged and a failed journal insert rolls back the
+ordinary asset and allocation. The temporary fixture and output are under
+`/tmp/phoebe-issue-11333/`. This observation does not establish deployed authority
+or real-provider behavior.
+
+Round 3 assembled restart, real-provider and client qualification remain with
+the coordinator under #11332 and the promotion checklist in #11177.

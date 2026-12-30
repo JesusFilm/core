@@ -36,6 +36,7 @@ import { mediaJourneyWhere } from './mcpMediaAccess'
 import { reserveMediaAllocation } from './mcpMediaAllocation'
 import {
   retainUndispatchedUpload,
+  uploadReservationId,
   withUploadUserLock
 } from './mcpMediaUploadEvidence'
 import type { UploadExecutor } from './mcpMediaUploadExecution'
@@ -318,6 +319,22 @@ export async function reserveMcpUpload(context: McpUploadContext) {
         await tx.muxVideo.create({
           data: { ...data, name: input.file?.name }
         })
+      await tx.mcpMediaExecution.create({
+        data: {
+          id: uploadReservationId(id),
+          status: 'upload_reserved',
+          staging: {
+            uploadClaim: {
+              connectionId: context.connectionId,
+              key: input.idempotencyKey,
+              userId: context.userId,
+              kind: input.kind,
+              resourceId: id,
+              payloadHash: binding.payloadHash
+            }
+          }
+        }
+      })
       return { reservation, available: true }
     }
     const { reservation, available } = await prisma
@@ -385,7 +402,19 @@ async function allocateMcpUpload<T>(
   }
   let dispatched = false
   try {
-    const result = await context.allocate(() => {
+    const result = await context.allocate(async () => {
+      const started = await prisma.mcpMediaExecution.updateMany({
+        where: {
+          id: uploadReservationId(reservation.id),
+          status: 'upload_reserved'
+        },
+        data: {
+          status: 'upload_dispatched',
+          completedAt: new Date(),
+          reportedAt: new Date()
+        }
+      })
+      if (started.count !== 1) throw new Error('DEPENDENCY_UNAVAILABLE')
       dispatched = true
       return create(reservation.id)
     })
