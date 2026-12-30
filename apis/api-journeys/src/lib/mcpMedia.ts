@@ -245,6 +245,11 @@ export function applyMedia(
   ) => {
     const value = sourceFor(source, 'video')
     if (value.kind !== 'video') denied()
+    if (
+      settings?.objectFit === undefined &&
+      (value.source === 'youTube' || playbackWebsite)
+    )
+      row.objectFit = 'fit'
     const patch: Partial<BlockState> = {
       source: value.source,
       videoId: value.videoId,
@@ -257,9 +262,6 @@ export function applyMedia(
       endAt: value.duration,
       subtitleLanguageId: null,
       showGeneratedSubtitles: false,
-      ...(value.source === 'youTube' || playbackWebsite
-        ? { objectFit: 'fit' }
-        : {}),
       ...(background(row) ? { muted: true, autoplay: true } : {}),
       ...settings
     }

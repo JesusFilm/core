@@ -4635,9 +4635,17 @@ describe('dynamic draft and published edit owner', () => {
   it.each(
     [true, false].flatMap((website) =>
       [true, false].flatMap((appearanceFirst) =>
-        (['default', 'source fill', 'settings fill'] as const).map(
-          (playback) => ({ website, appearanceFirst, playback })
-        )
+        (
+          [
+            'default',
+            'source fill',
+            'settings fill',
+            'source fit',
+            'settings fit',
+            'source and settings fit',
+            'two settings fit'
+          ] as const
+        ).map((playback) => ({ website, appearanceFirst, playback }))
       )
     )
   )(
@@ -4696,21 +4704,39 @@ describe('dynamic draft and published edit owner', () => {
           source,
           ...(playback === 'source fill'
             ? { settings: { objectFit: 'fill' as const } }
-            : {})
+            : playback === 'source fit' ||
+                playback === 'source and settings fit'
+              ? { settings: { objectFit: 'fit' as const } }
+              : {})
         }
       ]
-      if (playback === 'settings fill')
+      if (
+        playback === 'settings fill' ||
+        playback === 'settings fit' ||
+        playback === 'source and settings fit' ||
+        playback === 'two settings fit'
+      )
         video.push({
           type: 'video_settings_set',
           block: { local: 'video' },
-          objectFit: 'fill'
+          objectFit: playback === 'settings fill' ? 'fill' : 'fit'
+        })
+      if (playback === 'two settings fit')
+        video.push({
+          type: 'video_settings_set',
+          block: { local: 'video' },
+          objectFit: 'fit'
         })
       const before = structuredClone(state())
       const response = await invoke(
         edit(appearanceFirst ? [appearance, ...video] : [...video, appearance])
       )
       const result = await response.json()
-      if (website && playback !== 'default') {
+      if (
+        (website && playback.endsWith('fill')) ||
+        playback === 'source and settings fit' ||
+        playback === 'two settings fit'
+      ) {
         expect(response.status).toBe(403)
         expect(result).toEqual({ error: 'VALIDATION_FAILED' })
         expect(accepted).toBe(false)
@@ -4726,7 +4752,11 @@ describe('dynamic draft and published edit owner', () => {
       ).toMatchObject({
         source: 'mux',
         videoId: source.videoId,
-        objectFit: playback !== 'default' ? 'fill' : website ? 'fit' : null,
+        objectFit: playback.endsWith('fill')
+          ? 'fill'
+          : playback !== 'default' || website
+            ? 'fit'
+            : null,
         startAt: 0,
         endAt: 60,
         autoplay: true,
