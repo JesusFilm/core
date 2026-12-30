@@ -184,7 +184,10 @@
       "apps/journeys-admin/src/components/Editor/Toolbar/PublishButton/PublishButton.spec.tsx",
       "apps/journeys-admin/src/components/PrivateJourneyPreview/PrivateJourneyPreview.spec.tsx",
       "apps/journeys-admin/src/libs/apolloClient/EditorSnapshotLink.spec.ts",
-      "apps/journeys-admin/src/libs/apolloClient/MutationActivityLink/MutationActivityLink.spec.ts"
+      "apps/journeys-admin/src/libs/apolloClient/MutationActivityLink/MutationActivityLink.spec.ts",
+      "apps/journeys-admin/src/components/CampaignEditor/utils/useCampaignRegionLanguageLinkCommand/useCampaignRegionLanguageLinkCommand.spec.tsx",
+      "apps/journeys-admin/src/components/CampaignEditor/utils/useCampaignRegionLanguageSnapshotRefreshCommand/useCampaignRegionLanguageSnapshotRefreshCommand.spec.tsx",
+      "apps/journeys-admin/src/components/TemplateCustomization/MultiStepForm/Screens/LinksScreen/CardsPreview/CardsPreview.spec.tsx"
     ]
   }
 }
