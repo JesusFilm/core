@@ -50,7 +50,7 @@ const context: AuthenticatedContext = {
 }
 type SnapshotArgs = {
   id: string
-  expectedJourneyId?: string
+  expectedJourneyId?: string | null
   expectedUrlJourneyId?: string
   input?: {
     title?: string
@@ -102,42 +102,65 @@ describe('Share Language snapshot Journey guards', () => {
     } as never)
   })
 
-  it('rejects a refresh from a stale tab before reading the newly linked Journey', async () => {
-    vi.mocked(authorizeRegionLanguageUpdate).mockResolvedValue(
-      campaignRegionLanguageWithAcl(
-        campaignFactory().withRegion('EUR').build(),
-        'eurRegionId',
-        '529',
-        { journeyId: 'journey-b' }
+  it.each(['journey-b', null])(
+    'rejects a refresh from a stale tab before reading Journey %s',
+    async (journeyId) => {
+      vi.mocked(authorizeRegionLanguageUpdate).mockResolvedValue(
+        campaignRegionLanguageWithAcl(
+          campaignFactory().withRegion('EUR').build(),
+          'eurRegionId',
+          '529',
+          { journeyId }
+        )
       )
-    )
-    vi.mocked(resolveJourneyId).mockResolvedValue({
-      ...journey,
-      id: 'journey-b',
-      title: 'Old Journey B title'
-    } as never)
-    prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
-      journeyId: 'journey-b'
-    } as never)
-    prismaMock.campaignRegionLanguage.update.mockResolvedValue({
-      id: 'eurRegionId-529',
-      journeyId: 'journey-b',
-      journey: { ...journey, id: 'journey-b', title: 'Old Journey B title' }
-    } as never)
+      vi.mocked(resolveJourneyId).mockResolvedValue({
+        ...journey,
+        id: 'journey-b',
+        title: 'Old Journey B title'
+      } as never)
+      prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
+        journeyId: 'journey-b'
+      } as never)
+      prismaMock.campaignRegionLanguage.update.mockResolvedValue({
+        id: 'eurRegionId-529',
+        journeyId: 'journey-b',
+        journey: { ...journey, id: 'journey-b', title: 'Old Journey B title' }
+      } as never)
 
-    await expect(
-      refresh(
-        {},
-        null,
-        { id: 'eurRegionId-529', expectedJourneyId: journey.id },
-        context
-      )
-    ).rejects.toMatchObject({
-      extensions: { code: 'CONFLICT', field: 'journeyId' }
-    })
-    expect(resolveJourneyId).not.toHaveBeenCalled()
-    expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
-  })
+      await expect(
+        refresh(
+          {},
+          null,
+          { id: 'eurRegionId-529', expectedJourneyId: journey.id },
+          context
+        )
+      ).rejects.toMatchObject({
+        message: 'another journey was just linked; refresh and try again',
+        extensions: { code: 'CONFLICT', field: 'journeyId' }
+      })
+      expect(resolveJourneyId).not.toHaveBeenCalled()
+      expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    { journeyId: 'journey-b', code: 'CONFLICT' },
+    { journeyId: null, code: 'BAD_USER_INPUT' }
+  ])(
+    'rejects a stale refresh without an expectation when the locked link is $journeyId',
+    async ({ journeyId, code }) => {
+      prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
+        journeyId
+      } as never)
+
+      await expect(
+        refresh({}, null, { id: 'eurRegionId-529' }, context)
+      ).rejects.toMatchObject({
+        extensions: { code, field: 'journeyId' }
+      })
+      expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
+    }
+  )
 
   describe.each([
     {
@@ -171,6 +194,7 @@ describe('Share Language snapshot Journey guards', () => {
             context
           )
         ).rejects.toMatchObject({
+          message: 'another journey was just linked; refresh and try again',
           extensions: { code: 'CONFLICT', field: 'journeyId' }
         })
         expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
@@ -190,11 +214,19 @@ describe('Share Language snapshot Journey guards', () => {
       )
     })
 
-    it('preserves legacy callers that omit the expected Journey', async () => {
-      await expect(
-        mutate({}, null, { id: 'eurRegionId-529', ...extra }, context)
-      ).resolves.toMatchObject({ journeyId: journey.id })
-    })
+    it.each([undefined, null])(
+      'preserves legacy callers with expected Journey %s',
+      async (expectedJourneyId) => {
+        await expect(
+          mutate(
+            {},
+            null,
+            { id: 'eurRegionId-529', expectedJourneyId, ...extra },
+            context
+          )
+        ).resolves.toMatchObject({ journeyId: journey.id })
+      }
+    )
 
     it('preserves authorization refusals before checking the Journey link', async () => {
       const denied = new Error('user is not allowed to update share language')

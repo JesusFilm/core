@@ -5,6 +5,7 @@ import { campaignWrite } from '../campaignWrite'
 import { badUserInput, conflict } from '../errors'
 import { resolveJourneyId } from '../journeyLink'
 
+import { assertExpectedJourney } from './assertExpectedJourney'
 import { authorizeRegionLanguageUpdate } from './service'
 
 builder.mutationField('campaignRegionLanguageSnapshotRefresh', (t) =>
@@ -32,14 +33,7 @@ builder.mutationField('campaignRegionLanguageSnapshotRefresh', (t) =>
         id,
         context.user
       )
-      if (
-        expectedJourneyId != null &&
-        regionLanguage.journeyId !== expectedJourneyId
-      )
-        throw conflict(
-          'another journey was just linked; refresh and try again',
-          'journeyId'
-        )
+      assertExpectedJourney(regionLanguage.journeyId, expectedJourneyId)
       if (regionLanguage.journeyId == null)
         throw badUserInput('No journey is linked', 'journeyId')
       const journey = await resolveJourneyId(regionLanguage.journeyId, 'url')
@@ -54,14 +48,7 @@ builder.mutationField('campaignRegionLanguageSnapshotRefresh', (t) =>
             where: { id },
             select: { journeyId: true }
           })
-          if (
-            expectedJourneyId != null &&
-            current.journeyId !== expectedJourneyId
-          )
-            throw conflict(
-              'another journey was just linked; refresh and try again',
-              'journeyId'
-            )
+          assertExpectedJourney(current.journeyId, expectedJourneyId)
           if (current.journeyId == null)
             throw badUserInput('No journey is linked', 'journeyId')
           if (current.journeyId !== journey.id)

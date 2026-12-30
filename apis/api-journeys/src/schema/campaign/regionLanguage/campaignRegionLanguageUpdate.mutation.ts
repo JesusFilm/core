@@ -15,6 +15,7 @@ import {
   assertNotNull
 } from '../validation'
 
+import { assertExpectedJourney } from './assertExpectedJourney'
 import { CampaignRegionLanguageUpdateInput } from './inputs'
 import {
   authorizeRegionLanguageUpdate,
@@ -114,14 +115,7 @@ builder.mutationField('campaignRegionLanguageUpdate', (t) =>
             where: { id },
             include: { qrCode: true }
           })
-          if (
-            expectedJourneyId != null &&
-            current.journeyId !== expectedJourneyId
-          )
-            throw conflict(
-              'another journey was just linked; refresh and try again',
-              'journeyId'
-            )
+          assertExpectedJourney(current.journeyId, expectedJourneyId)
 
           if (journey === null && current.journeyId != null) {
             // Unlink: the QR row and its short link stay, still pointing at
