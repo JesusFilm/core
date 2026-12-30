@@ -1816,7 +1816,14 @@ describe('versioned owning-service results', () => {
     })
   })
 
-  it.each(['owner failure', 'output failure', 'success'] as const)(
+  it.each([
+    'owner failure',
+    'invalid envelope',
+    'invalid receipt',
+    'oversized response',
+    'output failure',
+    'success'
+  ] as const)(
     'records safe redo stages and the known revision after %s',
     async (outcome) => {
       const request: ReadRequest = {
@@ -1851,6 +1858,34 @@ describe('versioned owning-service results', () => {
           new Error('private-dependency-sentinel')
         )
         await expect(reads.read(request)).rejects.toThrow()
+      } else if (
+        outcome === 'invalid envelope' ||
+        outcome === 'invalid receipt' ||
+        outcome === 'oversized response'
+      ) {
+        fetchMock.mockResolvedValueOnce(
+          Response.json(
+            outcome === 'invalid envelope'
+              ? { privateContent: 'private-envelope-sentinel' }
+              : {
+                  data: {
+                    ...receipt,
+                    ...(outcome === 'invalid receipt'
+                      ? { status: 'private-status-sentinel' }
+                      : {
+                          padding: 'private-padding-sentinel'.padEnd(
+                            maxStructuredResultBytes,
+                            'x'
+                          )
+                        })
+                  }
+                }
+          )
+        )
+        await expect(reads.read(request)).rejects.toThrow(
+          outcome === 'oversized response' ? 'LIMIT_EXCEEDED' : undefined
+        )
+        expect(fetchMock).toHaveBeenCalledTimes(2)
       } else {
         fetchMock.mockResolvedValueOnce(Response.json({ data: receipt }))
         expect(await reads.read(request)).toEqual(receipt)
@@ -1875,7 +1910,12 @@ describe('versioned owning-service results', () => {
       }
       expect(info.mock.calls.map(([entry]) => entry)).toEqual([
         { ...observation, stage: 'owner', outcome: 'started' },
-        ...(outcome === 'owner failure'
+        ...([
+          'owner failure',
+          'invalid envelope',
+          'invalid receipt',
+          'oversized response'
+        ].includes(outcome)
           ? [{ ...observation, stage: 'owner', outcome: 'unconfirmed' }]
           : [
               {
@@ -1900,6 +1940,128 @@ describe('versioned owning-service results', () => {
       ])
       expect(JSON.stringify(info.mock.calls)).not.toMatch(
         /private-|signed|credential|entryId|idempotencyKey|adminLink/
+      )
+    }
+  )
+
+  it.each(
+    (['journey_edit', 'journey_undo', 'journey_redo'] as const).flatMap(
+      (tool) =>
+        (['closed', 'deadline'] as const).flatMap((interruption) =>
+          (['receipt', 'rejection'] as const).map((result) => ({
+            tool,
+            interruption,
+            result
+          }))
+        )
+    )
+  )(
+    'records the owner $tool $result after $interruption without releasing output',
+    async ({ tool, interruption, result }) => {
+      const input = {
+        journeyId: 'private-journey-sentinel',
+        expectedRevision: '8',
+        idempotencyKey: randomUUID()
+      }
+      const request: ReadRequest =
+        tool === 'journey_edit'
+          ? {
+              tool,
+              input: {
+                ...input,
+                commands: [
+                  {
+                    type: 'typography_set',
+                    blockId: 'private-block-sentinel',
+                    content: 'private-request-body-sentinel'
+                  }
+                ]
+              }
+            }
+          : { tool, input: { ...input, entryId: randomUUID() } }
+      const receipt = {
+        contractVersion: '1',
+        kind: 'historical_receipt',
+        operationId: randomUUID(),
+        journeyId: input.journeyId,
+        committedRevision: '9',
+        adminLink: 'https://admin.example/private-journey-sentinel',
+        status: 'committed',
+        completedAt: '2026-12-28T00:00:00.000Z',
+        historyId: randomUUID(),
+        changedFields: [],
+        idMap: {},
+        effectIds: [],
+        warnings: ['private-provider-sentinel']
+      }
+      const started = deferred<void>()
+      const owner = deferred<Response>()
+      fetchMock.mockImplementationOnce(() => {
+        started.resolve()
+        return owner.promise
+      })
+      const info = vi.fn()
+      const reads = session({ info })
+      const reading = reads.read(request)
+      const expectedError =
+        interruption === 'closed'
+          ? 'Sender closed'
+          : 'Request deadline exceeded'
+      const rejected = expect(reading).rejects.toThrow(expectedError)
+      await started.promise
+      const clock = vi.spyOn(Date, 'now')
+      try {
+        if (interruption === 'closed') {
+          fetchMock.mockResolvedValueOnce(Response.json({ fenced: true }))
+          await reads.settleOutput()
+        } else {
+          clock.mockReturnValue(Date.now() + config().requestDeadlineMs)
+        }
+        owner.resolve(
+          Response.json({
+            data:
+              result === 'receipt'
+                ? receipt
+                : {
+                    contractVersion: '1',
+                    kind: 'operation_failure',
+                    code: 'REVISION_CONFLICT'
+                  }
+          })
+        )
+        await rejected
+        await expect(
+          reads.authorizeOutput(Buffer.from(JSON.stringify(receipt)))
+        ).rejects.toThrow(expectedError)
+        expect(fetchMock).toHaveBeenCalledTimes(
+          interruption === 'closed' ? 3 : 2
+        )
+      } finally {
+        clock.mockRestore()
+      }
+      const observation = {
+        event: 'mcp_content_write',
+        executorId: '0b276608-2afd-4d72-8567-09c90e7433dc',
+        operation: tool,
+        expectedRevision: '8'
+      }
+      expect(info.mock.calls.map(([entry]) => entry)).toEqual([
+        { ...observation, stage: 'owner', outcome: 'started' },
+        {
+          ...observation,
+          stage: 'owner',
+          outcome: result === 'receipt' ? 'receipt_received' : 'rejected',
+          ...(result === 'receipt' ? { committedRevision: '9' } : {})
+        },
+        {
+          ...observation,
+          stage: 'output',
+          outcome: 'withheld',
+          ...(result === 'receipt' ? { committedRevision: '9' } : {})
+        }
+      ])
+      expect(JSON.stringify(info.mock.calls)).not.toMatch(
+        /private-|signed|credential|entryId|idempotencyKey|adminLink|controlled-token|controlled-exchange-secret/
       )
     }
   )

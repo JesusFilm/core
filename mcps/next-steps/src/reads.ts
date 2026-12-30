@@ -292,30 +292,29 @@ export function createReadSession(
         return session.read(request, true)
       }
       let response: { data: ReadResult }
+      let committedRevision: string | undefined
       try {
         response = z.object({ data: readResult }).parse(ownerResponse)
+        assertStructuredResultSize(response.data)
+        if (
+          request.tool === 'journey_edit' ||
+          request.tool === 'journey_operation_get' ||
+          request.tool === 'journey_undo' ||
+          request.tool === 'journey_redo'
+        ) {
+          const operation = operationResult.parse(response.data)
+          if (operation.kind === 'historical_receipt')
+            committedRevision = operation.committedRevision
+        } else if (request.tool === 'journey_activity')
+          activityResult.parse(response.data)
+        else if (request.tool === 'journey_history')
+          historyResult.or(operationResult).parse(response.data)
+        else if (response.data.kind === 'read_failure')
+          readFailure.parse(response.data)
       } catch (error) {
         observeWrite(request, 'owner', 'unconfirmed')
         throw error
       }
-      assertOutputOpen()
-      assertStructuredResultSize(response.data)
-      let committedRevision: string | undefined
-      if (
-        request.tool === 'journey_edit' ||
-        request.tool === 'journey_operation_get' ||
-        request.tool === 'journey_undo' ||
-        request.tool === 'journey_redo'
-      ) {
-        const operation = operationResult.parse(response.data)
-        if (operation.kind === 'historical_receipt')
-          committedRevision = operation.committedRevision
-      } else if (request.tool === 'journey_activity')
-        activityResult.parse(response.data)
-      else if (request.tool === 'journey_history')
-        historyResult.or(operationResult).parse(response.data)
-      else if (response.data.kind === 'read_failure')
-        readFailure.parse(response.data)
       const release: (typeof releases)[number] = {
         credential,
         request,
@@ -335,6 +334,12 @@ export function createReadSession(
         } else {
           observeWrite(request, 'owner', 'rejected')
         }
+      }
+      try {
+        assertOutputOpen()
+      } catch (error) {
+        observeWrite(request, 'output', 'withheld', committedRevision)
+        throw error
       }
       releases.push(release)
       if (request.tool === 'journey_read' || request.tool === 'journeys_list') {
