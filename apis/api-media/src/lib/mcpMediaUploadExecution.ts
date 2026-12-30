@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { z } from 'zod'
 
-import type { PrismaClient } from '@core/prisma/media/client'
+import type { McpMediaExecution, PrismaClient } from '@core/prisma/media/client'
 import { fingerprint, postJson } from '@core/yoga/mcp/readContract'
 
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
@@ -136,6 +136,40 @@ export function createUploadExecutor(
       await report(id)
     }
   }
+  async function recoverReceipt(receipt: McpMediaExecution) {
+    if (
+      (['upload_reserved', 'upload_prepared'].includes(receipt.status) &&
+        receipt.createdAt.getTime() + 120000 <= Date.now()) ||
+      (receipt.status === 'upload_sending' &&
+        (await mediaExecutorStopped(receipt.executor)))
+    ) {
+      // A CAS fences an unsent callback. A sending callback additionally
+      // requires positive process/task termination, never elapsed time.
+      await db.mcpMediaExecution.updateMany({
+        where: { id: receipt.id, status: receipt.status },
+        data: {
+          status:
+            receipt.status === 'upload_reserved'
+              ? 'upload_abandoned'
+              : 'upload_fenced',
+          completedAt: new Date(),
+          ...(['upload_reserved', 'upload_prepared'].includes(receipt.status)
+            ? {
+                staging: {
+                  ...(receipt.staging &&
+                  typeof receipt.staging === 'object' &&
+                  !Array.isArray(receipt.staging)
+                    ? receipt.staging
+                    : {}),
+                  undispatched: true
+                }
+              }
+            : {})
+        }
+      })
+    }
+    await report(receipt.id)
+  }
   async function recover() {
     let after: string | undefined
     while (true) {
@@ -159,42 +193,8 @@ export function createUploadExecutor(
       })
       if (!pending.length) return
       after = pending[pending.length - 1].id
-      for (const receipt of pending) {
-        if (
-          (['upload_reserved', 'upload_prepared'].includes(receipt.status) &&
-            receipt.createdAt.getTime() + 120000 <= Date.now()) ||
-          (receipt.status === 'upload_sending' &&
-            (await mediaExecutorStopped(receipt.executor)))
-        ) {
-          // A CAS fences an unsent callback. A sending callback additionally
-          // requires positive process/task termination, never elapsed time.
-          await db.mcpMediaExecution.updateMany({
-            where: { id: receipt.id, status: receipt.status },
-            data: {
-              status:
-                receipt.status === 'upload_reserved'
-                  ? 'upload_abandoned'
-                  : 'upload_fenced',
-              completedAt: new Date(),
-              ...(['upload_reserved', 'upload_prepared'].includes(
-                receipt.status
-              )
-                ? {
-                    staging: {
-                      ...(receipt.staging &&
-                      typeof receipt.staging === 'object' &&
-                      !Array.isArray(receipt.staging)
-                        ? receipt.staging
-                        : {}),
-                      undispatched: true
-                    }
-                  }
-                : {})
-            }
-          })
-        }
-        await report(receipt.id)
-      }
+      for (const receipt of pending)
+        await recoverReceipt(receipt).catch(() => undefined)
       if (pending.length < 100) return
     }
   }
