@@ -301,7 +301,7 @@ describe('videoVariant', () => {
             }
           ]
         }
-      ])
+      ] as unknown as VideoVariantAndIncludes[])
       const data = await client({
         document: VIDEO_VARIANTS_QUERY,
         variables: {
@@ -437,7 +437,7 @@ describe('videoVariant', () => {
           },
           downloads: []
         }
-      ])
+      ] as unknown as VideoVariantAndIncludes[])
       prismaMock.videoVariantDownload.findMany.mockResolvedValueOnce([
         {
           id: 'downloadId',
@@ -591,7 +591,7 @@ describe('videoVariant', () => {
             }
           ]
         }
-      ])
+      ] as unknown as VideoVariantAndIncludes[])
 
       const data = await client({
         document: VIDEO_VARIANTS_QUERY,
@@ -730,7 +730,7 @@ describe('videoVariant', () => {
           },
           downloads: []
         }
-      ])
+      ] as unknown as VideoVariantAndIncludes[])
 
       const data = await client({
         document: VIDEO_VARIANTS_QUERY,
@@ -850,7 +850,7 @@ describe('videoVariant', () => {
           },
           downloads: []
         }
-      ])
+      ] as unknown as VideoVariantAndIncludes[])
 
       const data = await client({
         document: VIDEO_VARIANTS_QUERY,
@@ -971,7 +971,7 @@ describe('videoVariant', () => {
           },
           downloads: []
         }
-      ])
+      ] as unknown as VideoVariantAndIncludes[])
 
       const data = await client({
         document: VIDEO_VARIANTS_QUERY,
@@ -4259,7 +4259,7 @@ describe('videoVariant', () => {
             id,
             label: 'series',
             availableLanguages: ['529']
-          }))
+          })) as unknown as Video[]
         )
       }
 
@@ -4328,19 +4328,21 @@ describe('videoVariant', () => {
         prismaMock.video.findUnique.mockResolvedValueOnce({
           label: 'video',
           published: true
-        })
+        } as unknown as Video)
         // The child video's own variant for this language is published
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           published: true
-        })
+        } as unknown as VideoVariant)
         // Language slug lookup, keyed off an existing variant for '529'
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           slug: 'child-1/english'
-        })
+        } as unknown as VideoVariant)
         // createEmptyParentVariant: no existing parent variant for '529' yet
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce(null)
         // createEmptyParentVariant's parent video lookup (slug only)
-        prismaMock.video.findUnique.mockResolvedValueOnce(seriesParent)
+        prismaMock.video.findUnique.mockResolvedValueOnce(
+          seriesParent as unknown as Video
+        )
       }
 
       // Queues the single read the recompute itself makes: the parent's
@@ -4355,7 +4357,7 @@ describe('videoVariant', () => {
           availableLanguages: storedLanguages,
           variants: availableLanguages.map((languageId) => ({ languageId })),
           children: [{ availableLanguages }]
-        })
+        } as unknown as Video)
       }
 
       it('creating an empty parent variant results in the correct availableLanguages', async () => {
@@ -4365,24 +4367,26 @@ describe('videoVariant', () => {
         prismaMock.video.findUnique.mockResolvedValueOnce({
           label: 'video',
           published: true
-        })
+        } as unknown as Video)
         // The child video's own variant for this language is published
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           published: true
-        })
+        } as unknown as VideoVariant)
         // Language slug lookup, keyed off an existing variant for '529'
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           slug: 'child-1/english'
-        })
+        } as unknown as VideoVariant)
         // createEmptyParentVariant: no existing parent variant for '529' yet
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce(null)
         // createEmptyParentVariant's parent video lookup (slug only)
-        prismaMock.video.findUnique.mockResolvedValueOnce(seriesParent)
+        prismaMock.video.findUnique.mockResolvedValueOnce(
+          seriesParent as unknown as Video
+        )
         prismaMock.videoVariant.create.mockResolvedValueOnce({
           id: '529_parent-1',
           videoId: 'parent-1',
           languageId: '529'
-        })
+        } as unknown as VideoVariant)
         // calculateAvailableLanguages, inside the recompute and under the
         // row lock: the parent's currently stored value, plus its own
         // published variants (the one just created) unioned with its live
@@ -4392,8 +4396,8 @@ describe('videoVariant', () => {
           availableLanguages: [],
           variants: [{ languageId: '529' }],
           children: [{ availableLanguages: ['529'] }]
-        })
-        prismaMock.video.update.mockResolvedValueOnce({})
+        } as unknown as Video)
+        prismaMock.video.update.mockResolvedValueOnce({} as unknown as Video)
 
         const { handleParentVariantCreation } = await import(
           /* webpackChunkName: "videoVariant" */ './videoVariant'
@@ -4433,19 +4437,21 @@ describe('videoVariant', () => {
         // handleParentVariantCleanup's own video lookup (label only)
         prismaMock.video.findUnique.mockResolvedValueOnce({
           label: 'video'
-        })
+        } as unknown as Video)
         // checkAndRemoveEmptyParentVariant's children lookup for parent-1
         prismaMock.video.findUnique.mockResolvedValueOnce({
           availableLanguages: ['529'],
           children: [{ id: 'child-1' }]
-        })
+        } as unknown as Video)
         // No remaining published child variants in this language
         prismaMock.videoVariant.count.mockResolvedValueOnce(0)
         // The empty placeholder variant that should be removed
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           id: '529_parent-1'
-        })
-        prismaMock.videoVariant.delete.mockResolvedValueOnce({})
+        } as unknown as VideoVariant)
+        prismaMock.videoVariant.delete.mockResolvedValueOnce(
+          {} as unknown as VideoVariant
+        )
         // calculateAvailableLanguages after the delete, under the row lock:
         // the parent still stores '529', but it has no more own variants and
         // the child no longer reports '529' either.
@@ -4454,8 +4460,8 @@ describe('videoVariant', () => {
           availableLanguages: ['529'],
           variants: [],
           children: [{ availableLanguages: [] }]
-        })
-        prismaMock.video.update.mockResolvedValueOnce({})
+        } as unknown as Video)
+        prismaMock.video.update.mockResolvedValueOnce({} as unknown as Video)
 
         const { handleParentVariantCleanup } = await import(
           /* webpackChunkName: "videoVariant" */ './videoVariant'
@@ -4496,10 +4502,10 @@ describe('videoVariant', () => {
         prismaMock.video.findUnique.mockResolvedValueOnce({
           label: 'video',
           published: true
-        })
+        } as unknown as Video)
         prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
           published: true
-        })
+        } as unknown as VideoVariant)
 
         const { handleParentVariantCreation } = await import(
           /* webpackChunkName: "videoVariant" */ './videoVariant'
@@ -4570,18 +4576,18 @@ describe('videoVariant', () => {
           // handleParentVariantCleanup's own video lookup (label only)
           prismaMock.video.findUnique.mockResolvedValueOnce({
             label: 'video'
-          })
+          } as unknown as Video)
           // checkAndRemoveEmptyParentVariant's children lookup for parent-1
           prismaMock.video.findUnique.mockResolvedValueOnce({
             availableLanguages: ['529'],
             children: [{ id: 'child-1' }]
-          })
+          } as unknown as Video)
           // No remaining published child variants in this language
           prismaMock.videoVariant.count.mockResolvedValueOnce(0)
           // The empty placeholder variant that should be removed
           prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
             id: '529_parent-1'
-          })
+          } as unknown as VideoVariant)
           mockRecomputeReads([], ['529'])
           prismaMock.video.update.mockImplementation((async () => {
             throw new Error('recompute failed')
@@ -4627,7 +4633,7 @@ describe('videoVariant', () => {
           prismaMock.video.findUnique.mockResolvedValueOnce({
             slug: 'jesus',
             label: 'featureFilm'
-          })
+          } as unknown as Video)
 
           const { createEmptyParentVariant } = await import(
             /* webpackChunkName: "videoVariant" */ './videoVariant'
@@ -4644,15 +4650,15 @@ describe('videoVariant', () => {
           mockParentLookup(['parent-1'])
           prismaMock.video.findUnique.mockResolvedValueOnce({
             label: 'video'
-          })
+          } as unknown as Video)
           prismaMock.video.findUnique.mockResolvedValueOnce({
             availableLanguages: ['529'],
             children: [{ id: 'child-1' }]
-          })
+          } as unknown as Video)
           prismaMock.videoVariant.count.mockResolvedValueOnce(0)
           prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
             id: '529_parent-1'
-          })
+          } as unknown as VideoVariant)
           // The parent still has a published variant of its own in '529', so
           // the recompute leaves its stored value as it was.
           mockRecomputeReads(['529'], ['529'])
@@ -4701,18 +4707,18 @@ describe('videoVariant', () => {
           // handleParentVariantCleanup's own video lookup (label only)
           prismaMock.video.findUnique.mockResolvedValueOnce({
             label: 'video'
-          })
+          } as unknown as Video)
           // checkAndRemoveEmptyParentVariant's children lookup for parent-1
           prismaMock.video.findUnique.mockResolvedValueOnce({
             availableLanguages: ['529'],
             children: [{ id: 'child-1' }]
-          })
+          } as unknown as Video)
           // No remaining published child variants in this language
           prismaMock.videoVariant.count.mockResolvedValueOnce(0)
           // The empty placeholder variant that should be removed
           prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
             id: '529_parent-1'
-          })
+          } as unknown as VideoVariant)
           mockRecomputeReads([], ['529'])
           mockedUpdateParentCollectionLanguages.mockRejectedValueOnce(
             new Error('cascade failed')

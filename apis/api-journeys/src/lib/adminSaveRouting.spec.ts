@@ -25,7 +25,7 @@ describe('ordinary save routing', () => {
     const tx = mockDeep<PrismaClient>()
     tx.journey.findUniqueOrThrow.mockResolvedValue({
       teamId: 'at-edit-team'
-    })
+    } as never)
     tx.journeyAdminAction.createMany.mockImplementation((args) => {
       const data = args!.data as Prisma.JourneyAdminActionCreateManyInput
       const key = JSON.stringify([data.journeyId, data.actionHash])
@@ -62,7 +62,7 @@ describe('ordinary save routing', () => {
     transactions.length = 0
     keys = new Set()
     events.length = 0
-    prismaMock.journey.findUnique.mockResolvedValue(journey)
+    prismaMock.journey.findUnique.mockResolvedValue(journey as never)
   })
 
   afterEach(() => {
@@ -100,11 +100,11 @@ describe('ordinary save routing', () => {
     const tx = transaction()
     const hashes: Array<string | undefined> = []
     prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
-    prismaMock.block.findFirst.mockResolvedValue(block)
+    prismaMock.block.findFirst.mockResolvedValue(block as never)
     for (const _ of [1, 2, 3]) {
       tx.block.findUnique
-        .mockResolvedValueOnce(block)
-        .mockResolvedValueOnce({ ...block, content: 'after' })
+        .mockResolvedValueOnce(block as never)
+        .mockResolvedValueOnce({ ...block, content: 'after' } as never)
     }
     tx.block.update.mockImplementation(() => {
       hashes.push(adminActionScope.getStore()?.actionHash)
@@ -163,12 +163,12 @@ describe('ordinary save routing', () => {
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
-      prismaMock.block.findFirst.mockResolvedValue(block)
-      tx.block.update.mockResolvedValue({ ...block, content: 'after' })
+      prismaMock.block.findFirst.mockResolvedValue(block as never)
+      tx.block.update.mockResolvedValue({ ...block, content: 'after' } as never)
       for (const _ of [1, 2]) {
         tx.block.findUnique
-          .mockResolvedValueOnce(block)
-          .mockResolvedValueOnce({ ...block, content: 'after' })
+          .mockResolvedValueOnce(block as never)
+          .mockResolvedValueOnce({ ...block, content: 'after' } as never)
         expect(
           await client('mcp', id, kind)({ document: textDocument })
         ).not.toHaveProperty('errors')
@@ -190,15 +190,15 @@ describe('ordinary save routing', () => {
     const tx = transaction()
     const hashes: Array<string | undefined> = []
     prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
-    prismaMock.block.findFirst.mockResolvedValue(block)
+    prismaMock.block.findFirst.mockResolvedValue(block as never)
     tx.block.update.mockImplementation(() => {
       hashes.push(adminActionScope.getStore()?.actionHash)
       return Promise.resolve({ ...block, content: 'after' }) as never
     })
     for (const name of ['mcp', 'journeys-admin']) {
       tx.block.findUnique
-        .mockResolvedValueOnce(block)
-        .mockResolvedValueOnce({ ...block, content: 'after' })
+        .mockResolvedValueOnce(block as never)
+        .mockResolvedValueOnce({ ...block, content: 'after' } as never)
       expect(await client(name)({ document: textDocument })).not.toHaveProperty(
         'errors'
       )
@@ -219,12 +219,12 @@ describe('ordinary save routing', () => {
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
-      prismaMock.block.findFirst.mockResolvedValue(block)
+      prismaMock.block.findFirst.mockResolvedValue(block as never)
       const after = { ...block, content: 'after' }
       tx.block.findUnique
-        .mockResolvedValueOnce(block)
-        .mockResolvedValueOnce(after)
-      tx.block.update.mockResolvedValue(after)
+        .mockResolvedValueOnce(block as never)
+        .mockResolvedValueOnce(after as never)
+      tx.block.update.mockResolvedValue(after as never)
       const result = await client(name)({ document: textDocument })
       expect(result).toEqual({
         data: { typographyBlockUpdate: { content: 'after' } }
@@ -246,16 +246,16 @@ describe('ordinary save routing', () => {
         ...block,
         id: 'button',
         typename: 'ButtonBlock'
-      })
+      } as never)
       tx.action.createMany.mockResolvedValue({ count: 0 })
       const after = { parentBlockId: 'button', url: 'https://example.com' }
       tx.action.findUnique
         .mockResolvedValueOnce({
           ...after,
           url: changed ? 'https://old.example.com' : after.url
-        })
-        .mockResolvedValueOnce(after)
-      tx.action.upsert.mockResolvedValue(after)
+        } as never)
+        .mockResolvedValueOnce(after as never)
+      tx.action.upsert.mockResolvedValue(after as never)
       const result = await client('automated-caller')({
         document: linkDocument
       })
@@ -272,7 +272,7 @@ describe('ordinary save routing', () => {
     prismaMock.block.findFirst.mockResolvedValue({
       ...block,
       journey: { ...journey, team: { userTeams: [] } }
-    })
+    } as never)
     const result = await client('journeys-admin')({ document: textDocument })
     expect(result).toMatchObject({
       errors: [
@@ -295,7 +295,7 @@ describe('ordinary save routing', () => {
       parentOrder: 0,
       deletedAt: null as Date | null
     }
-    prismaMock.block.findFirst.mockResolvedValue({ ...storedBlock })
+    prismaMock.block.findFirst.mockResolvedValue({ ...storedBlock } as never)
     const tx = transaction()
     tx.block.findUnique.mockImplementation(
       () => Promise.resolve({ ...storedBlock }) as never
@@ -364,14 +364,14 @@ describe('ordinary save routing', () => {
       action: null
     }
     const duplicate = { ...original, id: 'copy', parentOrder: 1 }
-    prismaMock.block.findFirst.mockResolvedValue(original)
+    prismaMock.block.findFirst.mockResolvedValue(original as never)
     prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
-    tx.block.findUnique.mockResolvedValue(original)
+    tx.block.findUnique.mockResolvedValue(original as never)
     tx.block.findMany
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([original, duplicate] as never)
-    tx.block.create.mockResolvedValue(duplicate)
-    tx.block.update.mockResolvedValue(duplicate)
+    tx.block.create.mockResolvedValue(duplicate as never)
+    tx.block.update.mockResolvedValue(duplicate as never)
     const result = await client('journeys-admin')({
       document: parse(`mutation {
       blockDuplicate(id: "step", idMap: [{ oldId: "step", newId: "copy" }]) { id }
@@ -408,13 +408,13 @@ describe('ordinary save routing', () => {
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
-      prismaMock.block.findFirst.mockResolvedValue(block)
+      prismaMock.block.findFirst.mockResolvedValue(block as never)
       tx.block.findMany.mockResolvedValue([])
       tx.block.create.mockResolvedValue({
         ...block,
         id: 'created',
         typename
-      })
+      } as never)
       const parent = kind === 'step' ? '' : 'parentBlockId: "parent"'
       const mutation = kind + 'BlockCreate'
       const result = await client('journeys-admin')({
@@ -449,7 +449,7 @@ describe('ordinary save routing', () => {
     prismaMock.block.findUnique.mockResolvedValue({
       ...block,
       typename: 'ButtonBlock'
-    })
+    } as never)
     tx.action.deleteMany.mockResolvedValue({ count: 1 })
     const result = await client('journeys-admin')({
       document: parse('mutation { blockDeleteAction(id: "text") { id } }')
@@ -472,7 +472,7 @@ describe('ordinary save routing', () => {
       tx[entity].create.mockResolvedValue({
         id: 'created',
         journeyId: 'owner'
-      })
+      } as never)
       const mutation = entity + 'Create'
       const args =
         entity === 'journeyTheme'

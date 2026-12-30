@@ -41,7 +41,7 @@ describe('journeyThemeDelete', () => {
     prismaMock.journeyTheme.findUnique.mockResolvedValue({
       ...journeyTheme(),
       journey
-    })
+    } as unknown as ReturnType<typeof journeyTheme>)
   }
 
   it.each([

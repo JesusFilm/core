@@ -168,7 +168,7 @@ describe('campaignRegionLanguageUpdate', () => {
       return { ...fixture.regions[0].languages[0], ...row, ...data }
     }) as never)
     prismaMock.journey.findFirst.mockResolvedValue(
-      journeyRow('journeyId', 'outreach-europe')
+      journeyRow('journeyId', 'outreach-europe') as never
     )
     prismaMock.journey.findUniqueOrThrow.mockImplementation((async ({
       where
@@ -236,7 +236,7 @@ describe('campaignRegionLanguageUpdate', () => {
         journeyRow('journeyId', 'christmas-europe', {
           title: '😀'.repeat(250),
           description: '😀'.repeat(1800)
-        })
+        }) as never
       )
 
       const result = await update({
@@ -324,7 +324,7 @@ describe('campaignRegionLanguageUpdate', () => {
         'rejects a reassigned slug at %s without writing or returning the new Journey',
         async (url) => {
           prismaMock.journey.findFirst.mockResolvedValue(
-            journeyRow('otherJourneyId', 'outreach-europe')
+            journeyRow('otherJourneyId', 'outreach-europe') as never
           )
           const result = await confirm(url)
           expect(result.errors?.[0]).toMatchObject({
@@ -389,7 +389,7 @@ describe('campaignRegionLanguageUpdate', () => {
         journeyRow('otherJourneyId', 'outreach-europe', {
           team: { id: 'otherTeamId', customDomains: [], userTeams: [] },
           userJourneys: []
-        })
+        }) as never
       )
       const result = await confirm('https://your.nextstep.is/outreach-europe')
       expect(result.errors?.[0].extensions).toMatchObject({
@@ -457,7 +457,7 @@ describe('campaignRegionLanguageUpdate', () => {
               { name: 'journeys.example.org', routeAllTeamJourneys: true }
             ]
           }
-        })
+        }) as never
       )
 
       await update({ url: 'https://admin.nextstep.is/journeys/journeyId' })
@@ -470,7 +470,7 @@ describe('campaignRegionLanguageUpdate', () => {
     it('swapping the journey retargets the same short link; the QR row and qrCodeId are unchanged', async () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
       prismaMock.journey.findFirst.mockResolvedValue(
-        journeyRow('otherJourneyId', 'noel-europe')
+        journeyRow('otherJourneyId', 'noel-europe') as never
       )
 
       const result = await update({
@@ -551,7 +551,7 @@ describe('campaignRegionLanguageUpdate', () => {
           unlinkedKeepingQrCode()
         )
         prismaMock.journey.findFirst.mockResolvedValue(
-          journeyRow('otherJourneyId', 'noel-europe')
+          journeyRow('otherJourneyId', 'noel-europe') as never
         )
 
         const result = await update({
@@ -621,7 +621,7 @@ describe('campaignRegionLanguageUpdate', () => {
         )
         prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
         prismaMock.journey.findFirst.mockResolvedValue(
-          journeyRow('otherJourneyId', 'noel-europe')
+          journeyRow('otherJourneyId', 'noel-europe') as never
         )
 
         await update({
@@ -670,7 +670,7 @@ describe('campaignRegionLanguageUpdate', () => {
       it('reverts a retarget by pointing the short link back at the previous journey, for a commit that fails after it', async () => {
         prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
         prismaMock.journey.findFirst.mockResolvedValue(
-          journeyRow('otherJourneyId', 'noel-europe')
+          journeyRow('otherJourneyId', 'noel-europe') as never
         )
 
         await update({
@@ -752,7 +752,9 @@ describe('campaignRegionLanguageUpdate', () => {
       ['the journey owner', { journeyRole: 'owner' as const }],
       ['the journey editor', { journeyRole: 'editor' as const }]
     ])('links a journey of another team for %s', async (_who, access) => {
-      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess(access))
+      prismaMock.journey.findFirst.mockResolvedValue(
+        journeyWithAccess(access) as never
+      )
 
       const result = await update({
         url: 'https://admin.nextstep.is/journeys/journeyId'
@@ -774,7 +776,7 @@ describe('campaignRegionLanguageUpdate', () => {
       'refuses a journey linked by %s for a caller outside its team with no journey role (FORBIDDEN on that field)',
       async (field, input) => {
         prismaMock.journey.findFirst.mockResolvedValue(
-          journeyWithAccess({ journeyRole: 'inviteRequested' })
+          journeyWithAccess({ journeyRole: 'inviteRequested' }) as never
         )
 
         const result = await update(input)
@@ -799,7 +801,9 @@ describe('campaignRegionLanguageUpdate', () => {
           qrCode: QR_CODE
         })
       )
-      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
+      prismaMock.journey.findFirst.mockResolvedValue(
+        journeyWithAccess({}) as never
+      )
 
       const result = await update({ journeyId: 'journeyId' })
 
@@ -815,7 +819,9 @@ describe('campaignRegionLanguageUpdate', () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(
         linked('otherJourneyId')
       )
-      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
+      prismaMock.journey.findFirst.mockResolvedValue(
+        journeyWithAccess({}) as never
+      )
 
       const result = await update({ journeyId: 'journeyId' })
 
@@ -829,7 +835,9 @@ describe('campaignRegionLanguageUpdate', () => {
 
     it('refuses re-sending the journey already linked when the caller cannot see it', async () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
-      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
+      prismaMock.journey.findFirst.mockResolvedValue(
+        journeyWithAccess({}) as never
+      )
 
       const result = await update({ journeyId: 'journeyId' })
 
@@ -842,7 +850,9 @@ describe('campaignRegionLanguageUpdate', () => {
 
     it('clears a link to a journey the caller cannot see without reading the journey', async () => {
       prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(linked())
-      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess({}))
+      prismaMock.journey.findFirst.mockResolvedValue(
+        journeyWithAccess({}) as never
+      )
 
       const result = await update({ journeyId: null })
 

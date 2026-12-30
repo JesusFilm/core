@@ -81,8 +81,8 @@ describe('journeyCreate', () => {
     prismaMock.$transaction.mockImplementation(async (callback) =>
       (callback as (tx: PrismaClient) => Promise<unknown>)(prismaMock)
     )
-    prismaMock.journey.findUnique.mockResolvedValue(created())
-    prismaMock.journey.findUniqueOrThrow.mockResolvedValue(created())
+    prismaMock.journey.findUnique.mockResolvedValue(created() as never)
+    prismaMock.journey.findUniqueOrThrow.mockResolvedValue(created() as never)
   })
 
   it('suffixes a reserved slug with the journey id', async () => {
@@ -117,9 +117,9 @@ describe('journeyCreate', () => {
     const published = { ...draft, status: 'published', aiEditingEnabled: true }
     prismaMock.journey.findUnique.mockResolvedValueOnce(null)
     prismaMock.journey.findUniqueOrThrow
-      .mockResolvedValueOnce(draft)
-      .mockResolvedValue(published)
-    prismaMock.journey.update.mockResolvedValue(published)
+      .mockResolvedValueOnce(draft as never)
+      .mockResolvedValue(published as never)
+    prismaMock.journey.update.mockResolvedValue(published as never)
     return { draft, published }
   }
 
@@ -214,8 +214,8 @@ describe('journeyCreate', () => {
       status: 'published',
       aiEditingEnabled: true
     }
-    prismaMock.journey.findUnique.mockResolvedValue(published)
-    prismaMock.journey.findUniqueOrThrow.mockResolvedValue(published)
+    prismaMock.journey.findUnique.mockResolvedValue(published as never)
+    prismaMock.journey.findUniqueOrThrow.mockResolvedValue(published as never)
     expect((await create(starterInput)).errors).toBeUndefined()
     expect(prismaMock.journey.create).not.toHaveBeenCalled()
     expect(prismaMock.block.createMany).not.toHaveBeenCalled()
@@ -226,7 +226,7 @@ describe('journeyCreate', () => {
   it('returns one journey when a successful creation is retried with the same attempt ID', async () => {
     const { published } = newStarter()
     const first = await create(starterInput)
-    prismaMock.journey.findUnique.mockResolvedValue(published)
+    prismaMock.journey.findUnique.mockResolvedValue(published as never)
     const recovered = await create(starterInput)
     expect(first.errors).toBeUndefined()
     expect(recovered.errors).toBeUndefined()
@@ -270,7 +270,9 @@ describe('journeyCreate', () => {
   it('rejects a caller who cannot create in the team, even if they own the proposed journey', async () => {
     const { draft } = newStarter()
     draft.team.userTeams = []
-    prismaMock.journey.findUniqueOrThrow.mockReset().mockResolvedValue(draft)
+    prismaMock.journey.findUniqueOrThrow
+      .mockReset()
+      .mockResolvedValue(draft as never)
     expect((await create(starterInput)).errors?.[0].extensions?.code).toBe(
       'FORBIDDEN'
     )
@@ -291,7 +293,7 @@ describe('journeyCreate', () => {
         ]
       }
     }
-    prismaMock.journey.findUnique.mockResolvedValue(member)
+    prismaMock.journey.findUnique.mockResolvedValue(member as never)
     expect((await create(starterInput)).errors?.[0].extensions?.code).toBe(
       'FORBIDDEN'
     )
@@ -304,14 +306,14 @@ describe('journeyCreate', () => {
       status: 'published',
       aiEditingEnabled: true
     }
-    prismaMock.journey.findUnique.mockResolvedValue(published)
+    prismaMock.journey.findUnique.mockResolvedValue(published as never)
     expect(
       (await create(starterInput, 'other-team')).errors?.[0].extensions?.code
     ).toBe('FORBIDDEN')
     prismaMock.journey.findUnique.mockResolvedValue({
       ...published,
       userJourneys: [{ userId: 'other', role: 'owner' }]
-    })
+    } as never)
     expect((await create(starterInput)).errors?.[0].extensions?.code).toBe(
       'FORBIDDEN'
     )
@@ -326,7 +328,7 @@ describe('journeyCreate', () => {
       prismaMock.journey.findUnique.mockResolvedValue({
         ...created(),
         ...state
-      })
+      } as never)
       expect((await create(starterInput)).errors?.[0].extensions?.code).toBe(
         'CONFLICT'
       )

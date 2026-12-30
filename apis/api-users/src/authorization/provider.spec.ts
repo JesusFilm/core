@@ -191,7 +191,7 @@ describe('issuer scope and client policy', () => {
       const findUnique = vi.fn().mockResolvedValue(connection)
       const identity = { check: vi.fn().mockResolvedValue(undefined) }
       const claims = settings(
-        { userAIAgent: { findUnique } },
+        { userAIAgent: { findUnique } } as unknown as Database,
         identity as unknown as Identity
       ).extraTokenClaims!
       vi.mocked(databaseTime).mockResolvedValue(now)

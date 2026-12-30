@@ -91,12 +91,14 @@ describe('CustomDomain.campaignId', () => {
           customDomain('plainDomainId', null)
         ]
       }
-    })
-    prismaMock.campaign.findUnique.mockImplementation(
-      async ({ where }: { where: { id: string } }) => ({
-        status: where.id === 'publishedCampaignId' ? 'published' : 'draft'
-      })
-    )
+    } as never)
+    prismaMock.campaign.findUnique.mockImplementation((async ({
+      where
+    }: {
+      where: { id: string }
+    }) => ({
+      status: where.id === 'publishedCampaignId' ? 'published' : 'draft'
+    })) as never)
   })
 
   async function domains(
@@ -141,7 +143,7 @@ describe('CustomDomain.campaignId', () => {
       role: 'member',
       createdAt: new Date(),
       updatedAt: new Date()
-    })
+    } as never)
 
     await expect(domains(authClient)).resolves.toEqual([
       { id: 'draftDomainId', campaignId: 'draftCampaignId' },

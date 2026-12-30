@@ -69,7 +69,7 @@ function fixture() {
   db.oAuthArtifact.findFirst.mockResolvedValue({
     payload: { grantId: 'grant-a', sub: connection.userId },
     consumedAt: null
-  }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   return {
     db,
     connection,
@@ -509,7 +509,7 @@ describe('stock client credential exchange evidence', () => {
 
   it('keeps metadata only when a current access token is saved after consuming its grant code', async () => {
     const f = fixture()
-    f.db.oAuthArtifact.findFirst.mockResolvedValue({ consumedAt: now })
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ consumedAt: now } as never)
     const adapters = adapterFactory(
       f.db,
       { ...config, AUTH_AUDIENCE: payload.aud },
@@ -556,7 +556,7 @@ describe('stock client credential exchange evidence', () => {
     const claims = { ...payload }
     f.db.oAuthArtifact.findFirst.mockResolvedValue({
       consumedAt: failure === 'unconsumed-code' ? null : now
-    })
+    } as never)
     if (failure === 'failed-token-save')
       f.db.oAuthArtifact.upsert.mockRejectedValue(new Error('failed'))
     if (failure === 'wrong-audience') claims.aud = 'https://other.example/mcp'

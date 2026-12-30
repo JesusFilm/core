@@ -64,10 +64,10 @@ export function mockJourneyActivityOperations(db: DeepMockProxy<PrismaClient>) {
   })
   db.mcpJourneyActivityOperation.upsert.mockImplementation(
     ({ where, create, update }) => {
-      const row = rows.get(where.id)
+      const row = rows.get(where.id!)
       if (row) Object.assign(row, update)
-      else rows.set(where.id, { ...create } as McpJourneyActivityOperation)
-      return resolved(rows.get(where.id))
+      else rows.set(where.id!, { ...create } as McpJourneyActivityOperation)
+      return resolved(rows.get(where.id!))
     }
   )
   db.mcpJourneyActivityOperation.updateMany.mockImplementation(

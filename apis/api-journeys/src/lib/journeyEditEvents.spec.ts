@@ -10,7 +10,7 @@ describe('committed journey edit capture', () => {
     const tx = mockDeep<Prisma.TransactionClient>()
     tx.journey.findUniqueOrThrow.mockResolvedValue({
       teamId: 'owning-team'
-    })
+    } as never)
     const rows: Prisma.JourneyEditEventCreateManyInput[] = []
     tx.journeyEditEvent.createMany.mockImplementation((args) => {
       const data = args!.data
@@ -51,7 +51,7 @@ describe('committed journey edit capture', () => {
       keys.add(key)
       return Promise.resolve({ count: 1 }) as never
     })
-    tx.journey.findUniqueOrThrow.mockResolvedValue({ teamId: 'team' })
+    tx.journey.findUniqueOrThrow.mockResolvedValue({ teamId: 'team' } as never)
     tx.journeyEditEvent.createMany.mockImplementation((args) => {
       const data = Array.isArray(args!.data) ? args!.data : [args!.data]
       rows.push(...data)
@@ -79,7 +79,7 @@ describe('committed journey edit capture', () => {
 
   it('does not inherit Admin identity, replay keys or Undo kind on the MCP path', async () => {
     const tx = mockDeep<Prisma.TransactionClient>()
-    tx.journey.findUniqueOrThrow.mockResolvedValue({ teamId: 'team' })
+    tx.journey.findUniqueOrThrow.mockResolvedValue({ teamId: 'team' } as never)
     await adminActionScope.run(
       { creatorId: 'other-actor', actionHash: 'key', kind: 'undo' },
       () =>

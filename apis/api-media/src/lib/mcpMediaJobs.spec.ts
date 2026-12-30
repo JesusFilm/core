@@ -47,7 +47,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   const journeys = journeysPrismaMock
   const operations = mockJourneyActivityOperations(journeys)
   journeys.mcpJourneyActivityOperation.findUnique.mockImplementation(
-    ({ where }) => resolved(operations.get(where.id) ?? null)
+    ({ where }) => resolved(operations.get(where.id!) ?? null)
   )
   const generation = mockDeep<ImageGenerationProvider>()
   const allocations = mockMediaAllocations(media)
@@ -66,20 +66,20 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     [media.muxVideo, videos]
   ] as const) {
     delegate.findUnique.mockImplementation(({ where }) =>
-      resolved(records.get(where.id) ?? null)
+      resolved(records.get(where.id!) ?? null)
     )
     delegate.findUniqueOrThrow.mockImplementation(({ where }) => {
-      const record = records.get(where.id)
+      const record = records.get(where.id!)
       if (!record) throw new Error('Missing upload')
       return resolved(record)
     })
     delegate.create.mockImplementation(({ data }) => {
       const record = { uploadUrl: null, ...data }
-      records.set(data.id, record)
+      records.set(data.id!, record)
       return resolved(record)
     })
     delegate.update.mockImplementation(({ where, data }) => {
-      const record = records.get(where.id)!
+      const record = records.get(where.id!)!
       Object.assign(record, data)
       return resolved(record)
     })
@@ -122,7 +122,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     )
   )
   media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-    resolved(jobs.get(args.where.id))
+    resolved(jobs.get(args.where.id!))
   )
   media.mcpMediaJob.create.mockImplementation((args) => {
     const job = {
@@ -143,7 +143,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     return resolved(job)
   })
   media.mcpMediaJob.update.mockImplementation((args) => {
-    const job = jobs.get(args.where.id)!
+    const job = jobs.get(args.where.id!)!
     Object.assign(job, args.data)
     return resolved(job)
   })
@@ -157,7 +157,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     return resolved(receipt)
   })
   media.mcpMediaExecution.findUniqueOrThrow.mockImplementation((args) =>
-    resolved(receipts.get(args.where.id))
+    resolved(receipts.get(args.where.id!))
   )
   media.mcpMediaExecution.updateMany.mockImplementation(({ where, data }) => {
     const receipt = receipts.get(where?.id as string)
@@ -167,25 +167,25 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     return resolved({ count: 1 })
   })
   media.mcpMediaExecution.update.mockImplementation((args) => {
-    const receipt = receipts.get(args.where.id)!
+    const receipt = receipts.get(args.where.id!)!
     Object.assign(receipt, args.data)
     return resolved(receipt)
   })
   journeys.journey.findUnique.mockResolvedValue({
     teamId: 'team',
     team: { userTeams: [{ id: 'membership' }] }
-  })
+  } as never)
   journeys.journey.findUniqueOrThrow.mockResolvedValue({
     teamId: 'team'
-  })
+  } as never)
   journeys.journey.findFirst.mockResolvedValue({
     teamId: 'team',
     status: 'published',
     aiEditingGeneration: 1n
-  })
+  } as never)
   journeys.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: now
-  })
+  } as never)
   vi.mocked(postJson).mockImplementation(async (url) => {
     if (url.endsWith('/prepare') || url.endsWith('/accept')) {
       if (!allow) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
@@ -694,7 +694,7 @@ describe('media job owner with controlled database and authority', () => {
         connectionId: 'connection',
         key: 'generate',
         jobId: 'another-job'
-      })
+      } as never)
       expect(await f.start(kind)).toBe(id)
       await expect(f.start('image_generation')).rejects.toThrow(
         'IDEMPOTENCY_KEY_REUSED'
@@ -711,7 +711,7 @@ describe('media job owner with controlled database and authority', () => {
         connectionId: 'connection',
         key: 'generate',
         jobId: 'another-job'
-      })
+      } as never)
       await expect(f.start(kind)).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
       expect(f.allocations.size).toBe(0)
       expect(f.providerCallCount()).toBe(0)
@@ -907,7 +907,7 @@ describe('media job owner with controlled database and authority', () => {
         teamId: 'team',
         status: 'published',
         aiEditingGeneration: 2n
-      })
+      } as never)
       if (identity === 'missing') f.operations.clear()
       if (identity === 'expired')
         f.operations.get('media-generation:' + id)!.expiresAt = new Date()
@@ -976,7 +976,7 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.operations.get('media-generation:' + id)?.expiresAt).toEqual(
       activityAtSettlement
     )
-    const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId)!
+    const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
     expect(receipt.status).toBe('settled')
     expect(receipt.reportedAt).toBeUndefined()
     expect(f.generation.status).not.toHaveBeenCalled()
@@ -1170,7 +1170,7 @@ describe('media job owner with controlled database and authority', () => {
       const f = fixture()
       const id = await f.admit()
       f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-        resolved({ ...f.jobs.get(args.where.id)! })
+        resolved({ ...f.jobs.get(args.where.id!)! })
       )
       let reached!: () => void
       let release!: () => void
@@ -1237,7 +1237,7 @@ describe('media job owner with controlled database and authority', () => {
       expect(f.operations.size).toBe(0)
       expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
       expect(f.generation.status).not.toHaveBeenCalled()
-      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId)!
+      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
       expect(receipt.reportedAt).toBeUndefined()
       vi.mocked(postJson).mockImplementation(authority)
       await f.service.reconcileJob(id, true)
@@ -1252,7 +1252,7 @@ describe('media job owner with controlled database and authority', () => {
     const f = fixture()
     const id = await f.admit()
     f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-      resolved({ ...f.jobs.get(args.where.id)! })
+      resolved({ ...f.jobs.get(args.where.id!)! })
     )
     let transactions: Promise<unknown> = Promise.resolve()
     let cancellationStarted = false
@@ -1345,7 +1345,7 @@ describe('media job owner with controlled database and authority', () => {
       const id = await f.admit()
       await f.service.dispatch(context, id)
       f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-        resolved({ ...f.jobs.get(args.where.id)! })
+        resolved({ ...f.jobs.get(args.where.id!)! })
       )
       let identityRead!: () => void
       let releaseIdentity!: () => void
@@ -1358,7 +1358,7 @@ describe('media job owner with controlled database and authority', () => {
       if (timing === 'before polling lease creation') {
         f.journeys.mcpJourneyActivityOperation.findUnique.mockImplementationOnce(
           ({ where }) => {
-            const identity = { ...f.operations.get(where.id)! }
+            const identity = { ...f.operations.get(where.id!)! }
             identityRead()
             return resolved(identityReady.then(() => identity))
           }
@@ -1396,7 +1396,7 @@ describe('media job owner with controlled database and authority', () => {
       }
       expect(f.operations.size).toBe(0)
       expect(f.jobs.get(id)?.state).toBe('cancel_requested')
-      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId)!
+      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
       expect(receipt.reportedAt).toEqual(new Date())
       expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
       f.generation.status.mockResolvedValue({
@@ -1424,7 +1424,7 @@ describe('media job owner with controlled database and authority', () => {
       const id = await f.admit()
       if (kind === 'poll') await f.service.dispatch(context, id)
       f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-        resolved({ ...f.jobs.get(args.where.id)! })
+        resolved({ ...f.jobs.get(args.where.id!)! })
       )
       let transactions: Promise<unknown> = Promise.resolve()
       let cancellationStarted = false
@@ -1545,7 +1545,7 @@ describe('media job owner with controlled database and authority', () => {
       const id = await f.admit()
       if (kind === 'poll') await f.service.dispatch(context, id)
       f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-        resolved({ ...f.jobs.get(args.where.id)! })
+        resolved({ ...f.jobs.get(args.where.id!)! })
       )
       let expire!: () => void
       const timeout = new Promise<never>((_, reject) => {
@@ -1628,7 +1628,7 @@ describe('media job owner with controlled database and authority', () => {
         await pending
       }
       expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
-      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId)!
+      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
       expect(receipt.reportedAt).toEqual(new Date())
       f.generation.status.mockResolvedValue({
         state: 'ready',
@@ -1730,7 +1730,7 @@ describe('media job owner with controlled database and authority', () => {
     expect([...f.operations.keys()]).toEqual(['media-generation:' + otherId])
     expect(f.generation.dispatch).toHaveBeenCalledTimes(2)
     for (const job of f.jobs.values())
-      expect(f.receipts.get(job.dispatchReceiptId)?.reportedAt).toEqual(
+      expect(f.receipts.get(job.dispatchReceiptId!)?.reportedAt).toEqual(
         new Date()
       )
     expect(vi.getTimerCount()).toBe(0)
@@ -1852,7 +1852,7 @@ describe('media job owner with controlled database and authority', () => {
       teamId: 'team',
       status: 'published',
       aiEditingGeneration: 2n
-    })
+    } as never)
     f.generation.status.mockResolvedValue('processing')
     await f.service.reconcileJob(id, true)
     expect([...f.operations.values()]).toMatchObject([

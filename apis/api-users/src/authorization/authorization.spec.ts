@@ -425,7 +425,7 @@ describe('consent HTTP handler units', () => {
           '/token',
           async (ctx) => {
             await adapterFactory(
-              db,
+              db as unknown as Database,
               config,
               identity.check
             )('AccessToken').upsert('issued-access-token', token, 300)

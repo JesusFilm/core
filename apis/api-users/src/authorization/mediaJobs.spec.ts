@@ -49,7 +49,7 @@ function fixture() {
   db.$transaction.mockImplementation((callback) =>
     typeof callback === 'function' ? callback(db) : Promise.all(callback)
   )
-  db.readPermit.create.mockResolvedValue({ id: randomUUID() })
+  db.readPermit.create.mockResolvedValue({ id: randomUUID() } as never)
   db.readPermit.updateMany.mockResolvedValue({ count: 1 })
   vi.mocked(databaseTime).mockResolvedValue(now)
   vi.mocked(captureGates).mockImplementation(async (_db, ids) =>
@@ -89,7 +89,7 @@ function fixture() {
       { id: 'operations:admission', generation: 4 },
       { id: 'operations:effects', generation: 4 }
     ]
-  })
+  } as never)
   return { db, identity, connection, input, call, permitId }
 }
 

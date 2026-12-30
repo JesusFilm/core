@@ -72,7 +72,7 @@ describe('owning Media transport failures', () => {
           }
         ])
       ]
-      db.block.findMany.mockResolvedValue(rows)
+      db.block.findMany.mockResolvedValue(rows as never)
       db.mcpEditHistory.findFirst.mockResolvedValue({
         changes: [
           {
@@ -92,7 +92,7 @@ describe('owning Media transport failures', () => {
             }))
           }
         ]
-      })
+      } as never)
       const expectedSources = images.map(({ id }) => ({
         source:
           operation === 'duplicate'

@@ -387,7 +387,7 @@ describe('cloudflareImage', () => {
       it('should return the merged personal + team result when caller is a member', async () => {
         journeysPrismaMock.userTeam.findUnique.mockResolvedValue({
           id: 'userTeamId'
-        })
+        } as never)
         prismaMock.cloudflareImage.findMany.mockResolvedValue([])
 
         await authClient({
@@ -409,7 +409,7 @@ describe('cloudflareImage', () => {
       it('should still apply isAi alongside the merged team predicate', async () => {
         journeysPrismaMock.userTeam.findUnique.mockResolvedValue({
           id: 'userTeamId'
-        })
+        } as never)
         prismaMock.cloudflareImage.findMany.mockResolvedValue([])
 
         await authClient({
@@ -576,10 +576,10 @@ describe('cloudflareImage', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        })
+        } as never)
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id'
-        })
+        } as unknown as CloudflareImage)
 
         await authClient({
           document: CREATE_BY_FILE_WITH_JOURNEY_MUTATION,
@@ -601,10 +601,10 @@ describe('cloudflareImage', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        })
+        } as never)
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id'
-        })
+        } as unknown as CloudflareImage)
 
         const result = (await authClient({
           document: CREATE_BY_FILE_WITH_JOURNEY_MUTATION,
@@ -638,10 +638,10 @@ describe('cloudflareImage', () => {
           })
           journeysPrismaMock.userTeam.findUnique.mockResolvedValue({
             id: 'userTeamId'
-          })
+          } as never)
           prismaMock.cloudflareImage.create.mockResolvedValue({
             id: 'id'
-          })
+          } as unknown as CloudflareImage)
 
           const result = (await authClient({
             document: CREATE_BY_FILE_WITH_TEAM_MUTATION,
@@ -766,10 +766,10 @@ describe('cloudflareImage', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        })
+        } as never)
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id'
-        })
+        } as unknown as CloudflareImage)
 
         await authClient({
           document: CREATE_BY_URL_WITH_JOURNEY_MUTATION,
@@ -788,10 +788,10 @@ describe('cloudflareImage', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        })
+        } as never)
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id'
-        })
+        } as unknown as CloudflareImage)
 
         const result = (await authClient({
           document: CREATE_BY_URL_WITH_JOURNEY_MUTATION,
@@ -825,10 +825,10 @@ describe('cloudflareImage', () => {
           mockCreateImageFromUrl.mockResolvedValue({ id: 'id' })
           journeysPrismaMock.userTeam.findUnique.mockResolvedValue({
             id: 'userTeamId'
-          })
+          } as never)
           prismaMock.cloudflareImage.create.mockResolvedValue({
             id: 'id'
-          })
+          } as unknown as CloudflareImage)
 
           const result = (await authClient({
             document: CREATE_BY_URL_WITH_TEAM_MUTATION,
@@ -980,10 +980,10 @@ describe('cloudflareImage', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        })
+        } as never)
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id'
-        })
+        } as unknown as CloudflareImage)
 
         await authClient({
           document: CREATE_FROM_PROMPT_WITH_JOURNEY_MUTATION,
@@ -1002,10 +1002,10 @@ describe('cloudflareImage', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        })
+        } as never)
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id'
-        })
+        } as unknown as CloudflareImage)
 
         const result = (await authClient({
           document: CREATE_FROM_PROMPT_WITH_JOURNEY_MUTATION,
@@ -1041,7 +1041,7 @@ describe('cloudflareImage', () => {
         })
         prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
           userId: 'notUser'
-        })
+        } as unknown as CloudflareImage)
         const result = await authClient({
           document: DELETE_CLOUDFLARE_IMAGE_MUTATION
         })
@@ -1064,7 +1064,7 @@ describe('cloudflareImage', () => {
       it('should return true if not publisher', async () => {
         prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
           userId: 'testUserId'
-        })
+        } as unknown as CloudflareImage)
         const result = await authClient({
           document: DELETE_CLOUDFLARE_IMAGE_MUTATION
         })
@@ -1171,7 +1171,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
     journeysPrismaMock.journey.findUnique.mockResolvedValue({
       teamId: 'team',
       team: { userTeams: [{ id: 'membership' }] }
-    })
+    } as never)
     mockCreateImageByDirectUpload.mockResolvedValue({
       id,
       uploadURL: 'https://upload.imagedelivery.net/capability'
@@ -1179,7 +1179,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
     prismaMock.cloudflareImage.update.mockResolvedValue({
       id,
       uploadUrl: 'https://upload.imagedelivery.net/capability'
-    })
+    } as never)
     expect(
       await f.request(
         'mutation { createCloudflareUploadByFile(journeyId:"journey") { id uploadUrl } }'
@@ -1339,7 +1339,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
           journeyId: 'journey',
           payloadHash: 'original-hash'
         }
-      })
+      } as never)
       const { cloudflareUploadProvider: actualProvider } =
         await vi.importActual<typeof import('../../../lib/mcpImageProvider')>(
           '../../../lib/mcpImageProvider'
@@ -1526,7 +1526,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
           journeyId: 'journey',
           payloadHash: 'hash'
         }
-      })
+      } as never)
       vi.mocked(cloudflareUploadProvider).mockReturnValue({
         status:
           scenario === 'unknown'
@@ -1591,7 +1591,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
               }
             : {})
         }
-      })
+      } as never)
       vi.mocked(cloudflareUploadProvider).mockReturnValue({
         status: vi.fn().mockResolvedValue('unknown')
       } as never)
@@ -1618,7 +1618,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
         uploaded: false,
         teamId: 'team',
         mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
-      })
+      } as never)
       const response = await f.request(
         `mutation { cloudflareUploadComplete(id:"${id}") }`
       )

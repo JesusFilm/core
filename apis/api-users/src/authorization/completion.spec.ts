@@ -31,7 +31,7 @@ function fixture() {
     firebaseCreatedAt: 'created',
     firebaseAuthTime: 1
   }
-  db.userAIAgent.findUnique.mockResolvedValue(connection)
+  db.userAIAgent.findUnique.mockResolvedValue(connection as never)
   const find = vi.fn().mockResolvedValue({
     accountId: 'alice',
     clientId: 'client',

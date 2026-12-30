@@ -141,7 +141,7 @@ describe('media upload HTTP boundary without listeners', () => {
     'observes generation becoming %s without resuming again during output or a fresh poll',
     async (state) => {
       const f = fixture()
-      f.jobs.own.mockResolvedValue({ kind: 'image_generation' })
+      f.jobs.own.mockResolvedValue({ kind: 'image_generation' } as never)
       const send = async (stage: 'read' | 'output', resume: boolean) => {
         const request = readRequest.parse({
           tool: 'journey_media_status',

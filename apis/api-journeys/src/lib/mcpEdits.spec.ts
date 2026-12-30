@@ -1007,7 +1007,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   })
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  })
+  } as never)
   db.journeyProfile.findMany.mockResolvedValue([{ userId: 'alice' }] as never)
   db.mcpJourneyActivity.findUnique.mockImplementation(() => resolved(activity))
   db.mcpJourneyActivity.upsert.mockImplementation(({ create }) => {
@@ -1015,7 +1015,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     return resolved(activity)
   })
   db.mcpJourneyActivity.update.mockImplementation(({ data }) => {
-    Object.assign(activity, data)
+    Object.assign(activity!, data)
     return resolved(activity)
   })
   db.mcpJourneyActivity.updateMany.mockImplementation(({ data, where }) => {
@@ -1075,14 +1075,14 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   )
   db.mcpEditExecution.findUniqueOrThrow.mockResolvedValue({
     status: 'prepared'
-  })
+  } as never)
   db.mcpEditExecution.findMany.mockResolvedValue([])
   db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
     id: 'connection',
     actorId: 'alice',
     clientId: 'client',
     retiredAt: null
-  })
+  } as never)
   db.block.count.mockImplementation(({ where } = {}) =>
     resolved(
       blocks.filter((block) =>
@@ -1096,7 +1096,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     resolved(blocks.find((row) => row.id === args.where.id))
   )
   db.block.findUniqueOrThrow.mockImplementation((args) =>
-    resolved(blocks.find((row) => row.id === args.where.id))
+    resolved(blocks.find((row) => row.id === args.where.id)!)
   )
   db.block.findMany.mockImplementation((args) =>
     resolved(
@@ -1355,7 +1355,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
         .mockResolvedValueOnce([current] as never)
       db.mcpReadExecution.findUniqueOrThrow.mockResolvedValue({
         status: 'prepared'
-      })
+      } as never)
       db.mcpReadExecution.findMany.mockResolvedValue([])
       return invoke({
         tool: 'journey_read',
@@ -2698,7 +2698,7 @@ describe('dynamic draft and published edit owner', () => {
       parentOrder: 2,
       src: 'https://example.com/legacy.jpg',
       action: null
-    })
+    } as unknown as Block)
     const response = await invoke(
       edit([
         {
@@ -3302,15 +3302,12 @@ describe('dynamic draft and published edit owner', () => {
     'keeps typography redo available beside an unsupported video undo with the Media gate %s',
     async (gate) => {
       const { invoke, edit, state } = fixture({}, true)
-      Object.assign(
-        state().blocks.find((row) => row.id === 'sibling'),
-        {
-          typename: 'VideoBlock',
-          content: null,
-          source: 'cloudflare',
-          videoId: 'legacy-video'
-        }
-      )
+      Object.assign(state().blocks.find((row) => row.id === 'sibling')!, {
+        typename: 'VideoBlock',
+        content: null,
+        source: 'cloudflare',
+        videoId: 'legacy-video'
+      })
       const removed = await invoke(
         edit([{ type: 'block_remove', block: { id: 'sibling' } }])
       )
@@ -4142,7 +4139,7 @@ describe('dynamic draft and published edit owner', () => {
           actorId: condition === 'actor' ? 'other' : 'alice',
           clientId: condition === 'client' ? 'other' : 'client',
           retiredAt: condition === 'retired' ? new Date() : null
-        })
+        } as never)
       const committed = structuredClone(state())
 
       const replay = await invoke(request)
@@ -4585,8 +4582,8 @@ describe('dynamic draft and published edit owner', () => {
       parentOrder: null,
       src: 'https://imagedelivery.net/account/old/public',
       action: null
-    })
-    db.journey.findFirst.mockResolvedValue(journey)
+    } as unknown as Block)
+    db.journey.findFirst.mockResolvedValue(journey as never)
     const source = { source: 'library' as const, id: 'ready-image' }
     const ready = {
       kind: 'image' as const,
@@ -4795,7 +4792,7 @@ describe('dynamic draft and published edit owner', () => {
       muted: false,
       showGeneratedSubtitles: false,
       action: null
-    })
+    } as unknown as Block)
     vi.mocked(resolveEditMedia).mockImplementation(async () => ({
       requiresMediaLibrary: false,
       website: journey.website,
@@ -5336,7 +5333,7 @@ describe('dynamic draft and published edit owner', () => {
               ...emptyBlock('journey', 'VideoBlock', 'late-video'),
               parentBlockId: 'card',
               parentOrder: 2
-            })
+            } as unknown as Block)
         }
       })
       const siblingReads = () =>
