@@ -91,12 +91,28 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
           code: 'P2002',
           clientVersion: 'controlled'
         })
-      const record = { uploadUrl: null, ...data }
+      const record = { uploadUrl: null, uploadId: null, ...data }
       records.set(id, record)
       return Promise.resolve(record) as never
     })
     delegate.update.mockImplementation(({ where, data }) => {
-      const record = records.get(where.id!)!
+      const record = records.get(where.id!)
+      const uploadId =
+        where.AND && !Array.isArray(where.AND) && 'uploadId' in where.AND
+          ? where.AND.uploadId
+          : undefined
+      if (
+        !record ||
+        (where.userId !== undefined && record.userId !== where.userId) ||
+        (where.teamId !== undefined && record.teamId !== where.teamId) ||
+        (where.uploadUrl !== undefined &&
+          record.uploadUrl !== where.uploadUrl) ||
+        (where.mcpUpload !== undefined &&
+          JSON.stringify(record.mcpUpload) !==
+            JSON.stringify(where.mcpUpload.equals)) ||
+        (uploadId !== undefined && record.uploadId !== uploadId)
+      )
+        throw new Error('Record changed or missing')
       Object.assign(record, data)
       return Promise.resolve(record) as never
     })
@@ -771,16 +787,172 @@ describe('Media upload allocation lifecycle', () => {
   )
 
   it.each(['image_upload', 'video_upload'] as const)(
-    'retains the %s reservation after a failed persistence response',
+    'recovers the original %s result after one failed URL write and replays at capacity',
     async (kind) => {
       const f = fixture(kind)
       f.delegate.update.mockRejectedValueOnce(
         new Error('DEPENDENCY_UNAVAILABLE')
       )
-      await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
-      await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      const allocated = await f.allocate()
+      expect(allocated).toMatchObject({
+        id: [...f.allocations.values()][0].resourceId,
+        uploadUrl: `https://provider.example/controlled-${kind === 'image_upload' ? 'image' : 'video'}`,
+        ...(kind === 'video_upload' ? { uploadId: 'mux-upload-id' } : {})
+      })
+      expect(f.delegate.update).toHaveBeenCalledTimes(2)
+      if (f.context.input.tool !== 'journey_media_start')
+        throw new Error('Wrong fixture')
+      f.context.input.input.idempotencyKey = 'second'
+      await f.allocate()
+      f.context.input.input.idempotencyKey = 'file'
+      for (let retry = 0; retry < 2; retry++)
+        await expect(f.allocate()).resolves.toEqual(allocated)
+      expect(f.provider).toHaveBeenCalledTimes(2)
+      expect(
+        f.provider.mock.calls.filter(([id]) => id === allocated.id)
+      ).toHaveLength(1)
+      f.context.input.input.idempotencyKey = 'third'
+      await expect(f.allocate()).rejects.toMatchObject({
+        extensions: { code: 'LIMIT_EXCEEDED' }
+      })
+      expect(f.records.size).toBe(2)
+    }
+  )
+
+  it.each(
+    (['image_upload', 'video_upload'] as const).flatMap((kind) =>
+      [false, true].flatMap((firstWriteFails) =>
+        [false, true].map((sourceBlocked) => ({
+          kind,
+          firstWriteFails,
+          sourceBlocked
+        }))
+      )
+    )
+  )(
+    'recovers the committed $kind result after a lost acknowledgement with first write failure $firstWriteFails and source blocked $sourceBlocked',
+    async ({ kind, firstWriteFails, sourceBlocked }) => {
+      const f = fixture(kind)
+      if (firstWriteFails)
+        f.delegate.update.mockRejectedValueOnce(new Error('URL write failed'))
+      const transaction = prismaMock.$transaction.getMockImplementation()!
+      let failed = false
+      prismaMock.$transaction.mockImplementation(async (...args) => {
+        const result = await transaction(...args)
+        if (
+          !failed &&
+          [...f.records.values()].some((record) => record.uploadUrl)
+        ) {
+          failed = true
+          if (sourceBlocked) f.lockSource()
+          throw new Error('Commit acknowledgement lost')
+        }
+        return result
+      })
+
+      const allocated = await f.allocate()
+
+      expect(allocated.uploadUrl).toBe(
+        `https://provider.example/controlled-${kind === 'image_upload' ? 'image' : 'video'}`
+      )
+      if (kind === 'video_upload')
+        expect(allocated).toMatchObject({ uploadId: 'mux-upload-id' })
+      await expect(f.allocate()).resolves.toEqual(allocated)
+      expect(f.delegate.update).toHaveBeenCalledTimes(firstWriteFails ? 2 : 1)
+      expect(f.provider).toHaveBeenCalledExactlyOnceWith(allocated.id)
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'keeps an unresolved %s claim charged after repeated URL write failures',
+    async (kind) => {
+      const f = fixture(kind)
+      f.delegate.update
+        .mockRejectedValueOnce(new Error('Persistence unavailable'))
+        .mockRejectedValueOnce(new Error('Persistence unavailable'))
+
+      for (let retry = 0; retry < 3; retry++)
+        await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      expect(f.delegate.update).toHaveBeenCalledTimes(2)
       expect(f.provider).toHaveBeenCalledOnce()
-      expect(f.records.size).toBe(1)
+      expect([...f.records.values()][0].uploadUrl).toBeNull()
+      expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+      if (kind === 'video_upload')
+        expect([...f.allocations.values()][0].uploadProviderId).toBe(
+          'mux-upload-id'
+        )
+      if (f.context.input.tool !== 'journey_media_start')
+        throw new Error('Wrong fixture')
+      f.context.input.input.idempotencyKey = 'second'
+      await f.allocate()
+      f.context.input.input.idempotencyKey = 'third'
+      await expect(f.allocate()).rejects.toMatchObject({
+        extensions: { code: 'LIMIT_EXCEEDED' }
+      })
+      expect(f.provider).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each(
+    (['image_upload', 'video_upload'] as const).flatMap((kind) =>
+      (
+        [
+          'deleted',
+          'owner',
+          'team',
+          'connection',
+          'journey',
+          'payload'
+        ] as const
+      ).map((change) => ({ kind, change }))
+    )
+  )(
+    'withholds the $kind result when its asset changes after a failed write: $change',
+    async ({ kind, change }) => {
+      const f = fixture(kind)
+      f.delegate.update.mockImplementationOnce(({ where }) => {
+        const record = f.records.get(where.id!)!
+        if (change === 'deleted') f.records.delete(where.id!)
+        else if (change === 'owner') record.userId = 'other'
+        else if (change === 'team') record.teamId = 'other'
+        else {
+          const binding = record.mcpUpload as Record<string, unknown>
+          binding[
+            change === 'connection'
+              ? 'connectionId'
+              : change === 'journey'
+                ? 'journeyId'
+                : 'payloadHash'
+          ] = 'other'
+        }
+        throw new Error('URL write failed')
+      })
+
+      await expect(f.allocate()).rejects.toThrow()
+
+      expect(f.delegate.update).toHaveBeenCalledOnce()
+      expect(f.provider).toHaveBeenCalledOnce()
+      expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+      if (change === 'deleted') expect(f.records.size).toBe(0)
+      else expect([...f.records.values()][0].uploadUrl).toBeNull()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'keeps the %s result write behind the source guard after provider success',
+    async (kind) => {
+      const f = fixture(kind)
+      const provider = f.provider.getMockImplementation()!
+      f.provider.mockImplementationOnce(async (id) => {
+        f.lockSource()
+        return provider(id)
+      })
+
+      await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+
+      expect(f.provider).toHaveBeenCalledOnce()
+      expect(f.delegate.update).not.toHaveBeenCalled()
+      expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
     }
   )
 

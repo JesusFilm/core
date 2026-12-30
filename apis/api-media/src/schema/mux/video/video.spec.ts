@@ -1500,6 +1500,12 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
   it('returns the allocated upload through the ordinary video mutation', async () => {
     const f = fixture()
     prismaMock.muxVideo.findUnique.mockResolvedValue(null)
+    prismaMock.muxVideo.create.mockImplementation(({ data }) => {
+      const record = { uploadUrl: null, uploadId: null, ...data }
+      prismaMock.muxVideo.findUnique.mockResolvedValue(record as never)
+      return Promise.resolve(record) as never
+    })
+    prismaMock.mcpMediaExecution.updateMany.mockResolvedValue({ count: 1 })
     journeysPrismaMock.journey.findUnique.mockResolvedValue({
       teamId: 'team',
       team: { userTeams: [{ id: 'membership' }] }

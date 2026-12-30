@@ -10,6 +10,7 @@ import { z } from 'zod'
 
 import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/client'
 import {
+  type CloudflareImage,
   Prisma,
   mediaTransactionScope,
   prisma,
@@ -426,6 +427,62 @@ async function allocateMcpUpload<T>(
   }
 }
 
+async function persistMcpUploadResult<T>(
+  context: McpUploadContext,
+  operation: (tx: Prisma.TransactionClient, write: boolean) => Promise<T>
+): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await sourceTransaction(prisma, (tx) => operation(tx, true))
+    } catch {
+      try {
+        return await operation(prisma, false)
+      } catch (readError) {
+        if (
+          readError instanceof Error &&
+          readError.message === 'ACCESS_DENIED_OR_NOT_FOUND'
+        )
+          throw readError
+        if (attempt === 1)
+          throw new Error('DEPENDENCY_UNAVAILABLE', { cause: readError })
+      }
+    }
+  }
+  throw new Error('DEPENDENCY_UNAVAILABLE')
+}
+
+function uploadResultWhere(
+  context: McpUploadContext,
+  asset: Pick<
+    CloudflareImage,
+    'id' | 'userId' | 'teamId' | 'mcpUpload' | 'uploadUrl'
+  > | null,
+  uploadUrl: string
+) {
+  if (!asset) throw new Error('DEPENDENCY_UNAVAILABLE')
+  if (
+    asset.userId !== context.userId ||
+    (asset.teamId !== null && asset.teamId !== context.teamId) ||
+    !z
+      .object({
+        connectionId: z.literal(context.connectionId),
+        journeyId: z.literal(context.journeyId),
+        payloadHash: z.literal(fingerprint(context.input.input))
+      })
+      .safeParse(asset.mcpUpload).success
+  )
+    denied()
+  if (asset.uploadUrl !== null && asset.uploadUrl !== uploadUrl)
+    throw new Error('DEPENDENCY_UNAVAILABLE')
+  return {
+    id: asset.id,
+    userId: asset.userId,
+    teamId: asset.teamId,
+    mcpUpload: { equals: asset.mcpUpload as Prisma.InputJsonValue },
+    uploadUrl: asset.uploadUrl
+  }
+}
+
 export async function allocateMcpImageUpload(
   context: McpUploadContext,
   query: Prisma.CloudflareImageDefaultArgs,
@@ -440,11 +497,21 @@ export async function allocateMcpImageUpload(
     context,
     async (identity) => {
       const { id, uploadURL } = await create(identity)
-      if (id !== identity) throw new Error('DEPENDENCY_UNAVAILABLE')
-      return prisma.cloudflareImage.update({
-        ...query,
-        where: { id: identity },
-        data: { uploadUrl: uploadURL }
+      if (id !== identity || !uploadURL)
+        throw new Error('DEPENDENCY_UNAVAILABLE')
+      return persistMcpUploadResult(context, async (tx, write) => {
+        const asset = await tx.cloudflareImage.findUnique({
+          where: { id: identity }
+        })
+        const where = uploadResultWhere(context, asset, uploadURL)
+        if (asset?.uploadUrl === uploadURL)
+          return tx.cloudflareImage.findUniqueOrThrow({ ...query, where })
+        if (!write) throw new Error('DEPENDENCY_UNAVAILABLE')
+        return tx.cloudflareImage.update({
+          ...query,
+          where,
+          data: { uploadUrl: uploadURL }
+        })
       })
     },
     (id) =>
@@ -480,10 +547,22 @@ export async function allocateMcpVideoUpload(
             })
           )
         await retainIdentity().catch(() => retainIdentity())
-        return await prisma.muxVideo.update({
-          ...query,
-          where: { id },
-          data: { uploadId, uploadUrl }
+        return await persistMcpUploadResult(context, async (tx, write) => {
+          const asset = await tx.muxVideo.findUnique({ where: { id } })
+          const where = {
+            ...uploadResultWhere(context, asset, uploadUrl),
+            AND: { uploadId: asset?.uploadId }
+          }
+          if (asset?.uploadId != null && asset.uploadId !== uploadId)
+            throw new Error('DEPENDENCY_UNAVAILABLE')
+          if (asset?.uploadUrl === uploadUrl && asset.uploadId === uploadId)
+            return tx.muxVideo.findUniqueOrThrow({ ...query, where })
+          if (!write) throw new Error('DEPENDENCY_UNAVAILABLE')
+          return tx.muxVideo.update({
+            ...query,
+            where,
+            data: { uploadId, uploadUrl }
+          })
         })
       } catch (error) {
         throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
