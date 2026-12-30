@@ -20,6 +20,7 @@ import {
 } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
+  type ReadRequest,
   fingerprint,
   postJson
 } from '@core/yoga/mcp/readContract'
@@ -48,6 +49,10 @@ interface JobConfig {
 type Action = 'admit' | 'transfer' | 'dispatch' | 'cancel' | 'release'
 type Transaction = Prisma.TransactionClient
 type GenerationActivityState = 'processing' | 'uncertain' | 'finished'
+type GenerationReceiptRequest = Extract<
+  ReadRequest,
+  { tool: 'journey_media_start' | 'journey_media_cancel' }
+>
 const resultLifetime = 30 * 86400000
 // Allow the bounded execution (up to 65s plus lock acquisition) to start.
 const backgroundFenceDelayMs = 120_000
@@ -622,7 +627,8 @@ export function createMediaJobs(
   async function readResult(
     context: JobContext,
     jobId: string,
-    output: boolean
+    output: boolean,
+    receiptRequest?: GenerationReceiptRequest
   ) {
     await own(jobId, context)
     return authorized(
@@ -637,7 +643,38 @@ export function createMediaJobs(
         const job = await tx.mcpMediaJob.findUniqueOrThrow({
           where: { id: jobId }
         })
-        return { data: describeJob(job, await clock(tx)), permitId }
+        const now = await clock(tx)
+        if (receiptRequest?.tool === 'journey_media_start') {
+          const { journeyId: _journeyId, ...input } = receiptRequest.input
+          if (
+            job.key !== input.idempotencyKey ||
+            job.payloadHash !== fingerprint([context.journeyId, input])
+          )
+            denied()
+        }
+        let cancellation: unknown
+        if (receiptRequest?.tool === 'journey_media_cancel') {
+          const receipt = await tx.mcpMediaCancellation.findUnique({
+            where: {
+              connectionId_key: {
+                connectionId: context.connectionId,
+                key: receiptRequest.input.idempotencyKey
+              }
+            }
+          })
+          if (!receipt || receipt.jobId !== jobId) denied()
+          cancellation =
+            !receipt.outcome || receipt.resultExpiresAt <= now
+              ? { code: 'RESULT_EXPIRED' }
+              : receipt.outcome
+        }
+        return {
+          data: {
+            ...describeJob(job, now),
+            ...(cancellation ? { cancellation } : {})
+          },
+          permitId
+        }
       },
       output ? 'output' : false
     )
@@ -647,6 +684,24 @@ export function createMediaJobs(
   }
   function resultForOutput(context: JobContext, jobId: string) {
     return readResult(context, jobId, true)
+  }
+  async function observeForOutput(
+    context: JobContext,
+    request: GenerationReceiptRequest
+  ) {
+    if (request.tool === 'journey_media_cancel')
+      return readResult(context, request.input.jobId, true, request)
+    if (request.input.kind !== 'image_generation') denied()
+    const job = await media.mcpMediaJob.findUnique({
+      where: {
+        connectionId_key: {
+          connectionId: context.connectionId,
+          key: request.input.idempotencyKey
+        }
+      }
+    })
+    if (!job) denied()
+    return readResult(context, job.id, true, request)
   }
   async function dispatch(context: JobContext, jobId: string) {
     const job = await own(jobId, context)
@@ -1247,6 +1302,7 @@ export function createMediaJobs(
     admit,
     result,
     resultForOutput,
+    observeForOutput,
     dispatch,
     cancel,
     recover,

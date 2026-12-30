@@ -310,6 +310,110 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
 describe('media job owner with controlled database and authority', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('observes fresh and replayed admissions under current authority with one dispatch', async () => {
+    vi.useFakeTimers().setSystemTime(new Date('2026-12-02T00:00:00Z'))
+    const f = fixture()
+    const input = {
+      kind: 'image_generation' as const,
+      idempotencyKey: 'original',
+      prompt: 'Explicit generation request'
+    }
+    const request = {
+      tool: 'journey_media_start' as const,
+      input: { journeyId: 'journey', ...input }
+    }
+    const id = await f.admit()
+    const initial = await f.service.observeForOutput(context, request)
+    expect(initial.data).toMatchObject({ jobId: id, state: 'dispatch_pending' })
+    await f.service.resume(context, id)
+    const polls = f.generation.status.mock.calls.length
+    const observed = await f.service.observeForOutput(context, request)
+    expect(observed.data).toMatchObject({ jobId: id, state: 'processing' })
+    expect(await f.service.admit(context, input)).toBe(id)
+    expect((await f.service.observeForOutput(context, request)).data).toEqual(
+      observed.data
+    )
+    await expect(
+      f.service.observeForOutput(context, {
+        ...request,
+        input: { ...request.input, prompt: 'Changed payload' }
+      })
+    ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    await expect(
+      f.service.observeForOutput(context, {
+        ...request,
+        input: { ...request.input, idempotencyKey: 'missing' }
+      })
+    ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    await expect(
+      f.service.observeForOutput({ ...context, journeyId: 'other' }, request)
+    ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    f.deny()
+    await expect(f.service.observeForOutput(context, request)).rejects.toThrow(
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    )
+    expect(f.media.mcpMediaJob.create).toHaveBeenCalledOnce()
+    expect(f.generation.dispatch).toHaveBeenCalledOnce()
+    expect(f.generation.status).toHaveBeenCalledTimes(polls)
+  })
+
+  it('preserves the cancellation receipt across a transition and exact replay without another effect', async () => {
+    const f = fixture()
+    let receipt: McpMediaCancellation | null = null
+    f.media.mcpMediaCancellation.findUnique.mockImplementation(() =>
+      resolved(receipt)
+    )
+    f.media.mcpMediaCancellation.create.mockImplementation(({ data }) => {
+      receipt = data as McpMediaCancellation
+      return resolved(receipt)
+    })
+    const id = await f.start('image_generation')
+    const polls = f.generation.status.mock.calls.length
+    const request = {
+      tool: 'journey_media_cancel' as const,
+      input: { journeyId: 'journey', jobId: id, idempotencyKey: 'cancel' }
+    }
+    await expect(f.service.observeForOutput(context, request)).rejects.toThrow(
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    )
+    const cancellation = await f.service.cancel(context, id, 'cancel')
+    const initial = await f.service.observeForOutput(context, request)
+    expect(initial.data).toMatchObject({
+      jobId: id,
+      state: 'cancel_requested',
+      cancellation
+    })
+    Object.assign(f.jobs.get(id)!, { state: 'cancelled', active: false })
+    expect(
+      (await f.service.observeForOutput(context, request)).data
+    ).toMatchObject({ jobId: id, state: 'cancelled', cancellation })
+    expect(await f.service.cancel(context, id, 'cancel')).toEqual(cancellation)
+    expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledOnce()
+    expect(
+      f.media.mcpMediaJob.update.mock.calls.filter(
+        ([args]) => args.data.state === 'cancel_requested'
+      )
+    ).toHaveLength(1)
+    f.advance(30 * 86400000)
+    expect(
+      (await f.service.observeForOutput(context, request)).data
+    ).toMatchObject({ cancellation: { code: 'RESULT_EXPIRED' } })
+    f.media.mcpMediaCancellation.findUnique.mockResolvedValue({
+      ...receipt!,
+      jobId: 'other'
+    })
+    await expect(f.service.observeForOutput(context, request)).rejects.toThrow(
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    )
+    f.deny()
+    await expect(f.service.observeForOutput(context, request)).rejects.toThrow(
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    )
+    expect(f.generation.dispatch).toHaveBeenCalledOnce()
+    expect(f.generation.status).toHaveBeenCalledTimes(polls)
+    expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledOnce()
+  })
+
   it.each(['expired', 'fresh', 'retired'] as const)(
     'clears %s cancellation results only once and preserves their permanent keys',
     async (lifecycle) => {

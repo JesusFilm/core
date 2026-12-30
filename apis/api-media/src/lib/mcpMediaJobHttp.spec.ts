@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { mockDeep } from 'vitest-mock-extended'
 
 import {
+  type ReadRequest,
   fingerprint,
   internalSignature,
   readRequest,
@@ -31,6 +32,10 @@ function fixture() {
     permitId: jobId
   })
   jobs.admit.mockResolvedValue(jobId)
+  jobs.observeForOutput.mockResolvedValue({
+    data: { state: 'dispatch_pending', jobId } as never,
+    permitId: jobId
+  })
   jobs.closeOutput.mockResolvedValue(undefined)
   jobs.fromClaims.mockReturnValue(context)
   const config: MediaSourcesConfig & { adminOrigin: string } = {
@@ -70,11 +75,118 @@ function fixture() {
     } as unknown as Parameters<typeof hook>[0])
     return result!
   }
-  return { jobs, response, config, invoke }
+  const send = async (
+    request: ReadRequest,
+    stage: 'read' | 'output',
+    observeMediaJob?: true
+  ) => {
+    vi.mocked(verifyReadCredential).mockReturnValue({
+      requestHash: fingerprint(request)
+    } as never)
+    const body = JSON.stringify({
+      credential: 'synthetic-context',
+      permitId: jobId,
+      request,
+      stage,
+      ...(observeMediaJob ? { observeMediaJob } : {})
+    })
+    return invoke(
+      new Request('https://media.example/mcp/media-jobs', {
+        method: 'POST',
+        body,
+        headers: {
+          'x-mcp-signature': internalSignature(
+            'synthetic-context',
+            body,
+            config.internalSecret
+          )
+        }
+      })
+    )
+  }
+  return { jobs, response, config, invoke, send }
 }
 
 describe('media upload HTTP boundary without listeners', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['start', 'cancel'])(
+    'observes a %s receipt without repeating its effect during output or refresh',
+    async (operation) => {
+      const f = fixture()
+      const request = readRequest.parse({
+        tool:
+          operation === 'start'
+            ? 'journey_media_start'
+            : 'journey_media_cancel',
+        input:
+          operation === 'start'
+            ? {
+                journeyId: 'journey',
+                kind: 'image_generation',
+                prompt: 'Synthetic generation',
+                idempotencyKey: 'generate'
+              }
+            : { journeyId: 'journey', jobId, idempotencyKey: 'cancel' }
+      })
+      const data = {
+        contractVersion: '1',
+        kind: 'media_job',
+        jobId,
+        state: operation === 'start' ? 'dispatch_pending' : 'cancel_requested',
+        ...(operation === 'cancel'
+          ? {
+              cancellation: {
+                state: 'cancel_requested',
+                completedAt: 'original'
+              }
+            }
+          : {})
+      }
+      f.jobs.observeForOutput.mockResolvedValue({
+        data,
+        permitId: jobId
+      } as never)
+      expect(await (await f.send(request, 'read')).json()).toEqual({ data })
+      const current = {
+        ...data,
+        state: operation === 'start' ? 'processing' : 'cancelled'
+      }
+      f.jobs.observeForOutput.mockResolvedValue({
+        data: current,
+        permitId: jobId
+      } as never)
+      for (const [stage, observe] of [
+        ['output', undefined],
+        ['read', true],
+        ['output', undefined]
+      ] as const) {
+        const response = await f.send(request, stage, observe)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({ data: current })
+      }
+      expect(f.jobs.admit).toHaveBeenCalledTimes(operation === 'start' ? 1 : 0)
+      expect(f.jobs.cancel).toHaveBeenCalledTimes(
+        operation === 'cancel' ? 1 : 0
+      )
+      expect(f.jobs.resume).not.toHaveBeenCalled()
+      expect(f.jobs.observeForOutput).toHaveBeenCalledTimes(4)
+      f.jobs.observeForOutput.mockRejectedValue(
+        new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      )
+      const revoked = await f.send(request, 'read', true)
+      expect(revoked.status).toBe(403)
+      expect(await revoked.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+      expect(f.jobs.admit).toHaveBeenCalledTimes(operation === 'start' ? 1 : 0)
+      expect(f.jobs.cancel).toHaveBeenCalledTimes(
+        operation === 'cancel' ? 1 : 0
+      )
+      f.response.emit('finish')
+      expect(f.jobs.closeOutput).toHaveBeenCalledTimes(4)
+    }
+  )
 
   it('denies the retired browser continuation for every method', async () => {
     const f = fixture()

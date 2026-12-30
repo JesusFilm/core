@@ -234,7 +234,8 @@ export function createReadSession(
     },
     async read(
       request: ReadRequest,
-      withholdHistoryMedia?: true
+      withholdHistoryMedia?: true,
+      observeMediaJob?: true
     ): Promise<ReadResult> {
       assertOutputOpen()
       dataStarted = true
@@ -266,6 +267,7 @@ export function createReadSession(
           {
             request,
             stage: 'read',
+            ...(observeMediaJob ? { observeMediaJob } : {}),
             ...(withholdHistoryMedia ? { withholdHistoryMedia } : {}),
             ...(config.authoring &&
             ['journey_edit', 'journey_undo', 'journey_redo'].includes(
@@ -380,6 +382,8 @@ export function createReadSession(
           ![
             'journey_media_report_failure',
             'journey_media_status',
+            'journey_media_start',
+            'journey_media_cancel',
             'journey_history'
           ].includes(release.request.tool)
         )
@@ -434,7 +438,6 @@ export function createReadSession(
             release.bufferedDataHash
         )
           throw error
-        outputRefreshed = true
         const observation: ReadRequest =
           release.request.tool === 'journey_media_status' &&
           release.request.input.kind === undefined
@@ -443,11 +446,30 @@ export function createReadSession(
                 input: { ...release.request.input, resume: false }
               }
             : release.request
+        const generationReceipt =
+          release.request.tool === 'journey_media_cancel' ||
+          (release.request.tool === 'journey_media_start' &&
+            release.request.input.kind === 'image_generation')
+        if (
+          (['journey_media_start', 'journey_media_cancel'].includes(
+            release.request.tool
+          ) &&
+            !generationReceipt) ||
+          (generationReceipt &&
+            envelope.data.result.structuredContent.kind !== 'media_job')
+        )
+          throw error
+        outputRefreshed = true
         const data = await session.read(
           observation,
-          release.request.tool === 'journey_history' ? true : undefined
+          release.request.tool === 'journey_history' ? true : undefined,
+          generationReceipt ? true : undefined
         )
-        if (data.kind !== envelope.data.result.structuredContent.kind)
+        if (
+          data.kind !== envelope.data.result.structuredContent.kind ||
+          (generationReceipt &&
+            data.jobId !== envelope.data.result.structuredContent.jobId)
+        )
           throw error
         releases.shift()
         const payload = JSON.stringify({

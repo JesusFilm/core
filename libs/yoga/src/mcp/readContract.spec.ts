@@ -19,6 +19,73 @@ describe('restricted journey read credentials', () => {
   const privateKey = keys.privateKey.export({ format: 'jwk' })
   const publicKey = keys.publicKey.export({ format: 'jwk' })
 
+  it('limits read-only job observation to generation admission and cancellation', () => {
+    const requests = [
+      { tool: 'journeys_list', input: {} },
+      {
+        tool: 'journey_media_status',
+        input: { journeyId: 'journey', jobId: randomUUID() }
+      },
+      {
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          kind: 'image_generation',
+          prompt: 'Synthetic generation',
+          idempotencyKey: 'generate'
+        }
+      },
+      {
+        tool: 'journey_media_cancel',
+        input: {
+          journeyId: 'journey',
+          jobId: randomUUID(),
+          idempotencyKey: 'cancel'
+        }
+      },
+      {
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          idempotencyKey: 'upload',
+          kind: 'image_upload',
+          file: {
+            name: 'one.png',
+            mime: 'image/png',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
+        }
+      }
+    ]
+    for (const request of requests) {
+      expect(readRequest.safeParse(request).success).toBe(true)
+      expect(
+        readTransportRequest.safeParse({
+          request,
+          stage: 'read',
+          observeMediaJob: true
+        }).success
+      ).toBe(
+        (request.tool === 'journey_media_start' &&
+          request.input.kind === 'image_generation') ||
+          request.tool === 'journey_media_cancel'
+      )
+      expect(
+        readTransportRequest.safeParse({
+          request,
+          stage: 'output',
+          observeMediaJob: true,
+          dataHash: 'a'.repeat(64),
+          outputHash: 'b'.repeat(64)
+        }).success
+      ).toBe(false)
+      expect(
+        readRequest.safeParse({ ...request, observeMediaJob: true }).success
+      ).toBe(false)
+    }
+  })
+
   it.each(['read', 'output'] as const)(
     'permits withholding Media only on internal history %s transport',
     (stage) => {

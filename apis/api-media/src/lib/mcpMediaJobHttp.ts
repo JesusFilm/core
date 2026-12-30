@@ -4,6 +4,7 @@ import type { Plugin } from 'graphql-yoga'
 import { z } from 'zod'
 
 import {
+  type ReadRequest,
   boundedJson,
   fingerprint,
   internalSignature,
@@ -33,13 +34,23 @@ export function mediaJobHttp(
       }
       const privateResponse = async (
         context: Parameters<MediaJobs['result']>[0],
-        jobId: string,
-        cancellation?: unknown
+        input: Extract<
+          ReadRequest,
+          {
+            tool:
+              | 'journey_media_start'
+              | 'journey_media_status'
+              | 'journey_media_cancel'
+          }
+        >
       ) => {
         const response = (serverContext as { res?: ServerResponse }).res
         if (!response || response.destroyed || response.writableEnded)
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-        const { data, permitId } = await jobs.resultForOutput(context, jobId)
+        const { data, permitId } =
+          input.tool === 'journey_media_status'
+            ? await jobs.resultForOutput(context, input.input.jobId)
+            : await jobs.observeForOutput(context, input)
         if (response.closed || response.destroyed || response.writableEnded) {
           await jobs.closeOutput(permitId)
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
@@ -51,12 +62,7 @@ export function mediaJobHttp(
         }
         response.once('finish', close)
         response.once('close', close)
-        payload.endResponse(
-          Response.json(
-            { data: { ...data, ...(cancellation ? { cancellation } : {}) } },
-            { headers }
-          )
-        )
+        payload.endResponse(Response.json({ data }, { headers }))
       }
       try {
         if (url.search || url.hash) throw new Error('VALIDATION_FAILED')
@@ -68,7 +74,8 @@ export function mediaJobHttp(
               credential: z.string(),
               permitId: z.string().uuid(),
               request: readRequest,
-              stage: z.enum(['read', 'output']).optional()
+              stage: z.enum(['read', 'output']).optional(),
+              observeMediaJob: z.literal(true).optional()
             })
             .strict()
             .parse(
@@ -103,31 +110,37 @@ export function mediaJobHttp(
           )
             throw new Error('VALIDATION_FAILED')
           const context = jobs.fromClaims(claims, input.input.journeyId)
-          let jobId: string
+          const observeOnly = body.stage === 'output' || body.observeMediaJob
+          if (
+            body.observeMediaJob &&
+            input.tool !== 'journey_media_start' &&
+            input.tool !== 'journey_media_cancel'
+          )
+            throw new Error('VALIDATION_FAILED')
           if (input.tool === 'journey_media_start') {
             if (input.input.kind !== 'image_generation')
               throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
             const { journeyId: _journeyId, ...start } = input.input
-            jobId = await jobs.admit(context, start)
-          } else {
-            if (input.tool === 'journey_media_status' && input.input.kind)
-              throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-            jobId = input.input.jobId
-          }
+            if (!observeOnly) await jobs.admit(context, start)
+          } else if (input.tool === 'journey_media_status' && input.input.kind)
+            throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
           if (
             body.stage !== 'output' &&
             input.tool === 'journey_media_status' &&
             input.input.resume === true
           )
-            await jobs.resume(context, jobId, {
+            await jobs.resume(context, input.input.jobId, {
               deferProcessing:
-                (await jobs.own(jobId, context)).kind === 'image_generation'
+                (await jobs.own(input.input.jobId, context)).kind ===
+                'image_generation'
             })
-          const cancellation =
-            input.tool === 'journey_media_cancel'
-              ? await jobs.cancel(context, jobId, input.input.idempotencyKey)
-              : undefined
-          await privateResponse(context, jobId, cancellation)
+          if (input.tool === 'journey_media_cancel' && !observeOnly)
+            await jobs.cancel(
+              context,
+              input.input.jobId,
+              input.input.idempotencyKey
+            )
+          await privateResponse(context, input)
           return
         }
       } catch (error) {

@@ -508,7 +508,12 @@ export function createJourneyReadHandler(
                   permitId,
                   request: dataRequest,
                   ...(mediaJob
-                    ? { stage: body.stage }
+                    ? {
+                        stage: body.stage,
+                        ...(body.stage === 'read' && body.observeMediaJob
+                          ? { observeMediaJob: true }
+                          : {})
+                      }
                     : {
                         search: dataRequest.input,
                         ...(allowMediaLibrary

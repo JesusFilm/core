@@ -105,6 +105,126 @@ describe('versioned owning-service results', () => {
   })
 
   it.each(
+    ['json', 'sse'].flatMap((format) =>
+      ['start', 'replay', 'cancel'].flatMap((operation) =>
+        [
+          'allowed',
+          'revoked-at-exchange',
+          'revoked',
+          'revoked-at-output',
+          'changed-again',
+          'different-job',
+          'closed'
+        ].map((access) => ({ format, operation, access }))
+      )
+    )
+  )(
+    'preserves an accepted generation $operation across a transition over $format with access $access',
+    async ({ format, operation, access }) => {
+      const reads = session()
+      const jobId = randomUUID()
+      const request: ReadRequest =
+        operation === 'cancel'
+          ? {
+              tool: 'journey_media_cancel',
+              input: { journeyId: 'journey', jobId, idempotencyKey: 'cancel' }
+            }
+          : {
+              tool: 'journey_media_start',
+              input: {
+                journeyId: 'journey',
+                kind: 'image_generation',
+                prompt: 'Synthetic generation',
+                idempotencyKey: operation
+              }
+            }
+      const data = {
+        contractVersion: '1',
+        kind: 'media_job',
+        jobId,
+        journeyId: 'journey',
+        state: operation === 'cancel' ? 'cancel_requested' : 'dispatch_pending',
+        ...(operation === 'cancel'
+          ? {
+              cancellation: {
+                state: 'cancel_requested',
+                completedAt: '2026-12-02T00:00:00.000Z'
+              }
+            }
+          : {})
+      }
+      fetchMock.mockResolvedValueOnce(Response.json({ data }))
+      expect(await reads.read(request)).toEqual(data)
+      const current = {
+        ...data,
+        ...(access === 'different-job' ? { jobId: randomUUID() } : {}),
+        state: operation === 'cancel' ? 'cancelled' : 'processing'
+      }
+      fetchMock
+        .mockResolvedValueOnce(
+          Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+        )
+        .mockResolvedValueOnce(
+          access === 'revoked-at-exchange'
+            ? Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+            : Response.json({ credential: 'fresh-signed' })
+        )
+        .mockResolvedValueOnce(
+          access === 'revoked'
+            ? Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+            : Response.json({ data: current })
+        )
+        .mockResolvedValueOnce(
+          ['revoked-at-output', 'changed-again'].includes(access)
+            ? Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+            : Response.json({ permitId: randomUUID() })
+        )
+      const frame = (structuredContent: unknown) => {
+        const payload = JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          result: { structuredContent }
+        })
+        return Buffer.from(
+          format === 'json' ? payload : `event: message\ndata: ${payload}\n\n`
+        )
+      }
+      if (access === 'closed') await reads.settleOutput()
+      const authorization = reads.authorizeOutput(
+        frame(data),
+        format === 'json' ? 'application/json' : 'text/event-stream'
+      )
+      if (access !== 'allowed') {
+        await expect(authorization).rejects.toThrow()
+        expect(fetchMock).toHaveBeenCalledTimes(
+          access === 'closed'
+            ? 3
+            : access === 'revoked-at-exchange'
+              ? 4
+              : ['revoked', 'different-job'].includes(access)
+                ? 5
+                : 6
+        )
+        return
+      }
+      const result = await authorization
+      expect(result).toEqual(frame(current))
+      expect(JSON.parse(fetchMock.mock.calls[4][1]?.body as string)).toEqual({
+        request,
+        stage: 'read',
+        observeMediaJob: true
+      })
+      expect(JSON.parse(fetchMock.mock.calls[5][1]?.body as string)).toEqual({
+        request,
+        stage: 'output',
+        dataHash: fingerprint(current),
+        outputHash: fingerprint(result.toString('utf8'))
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(6)
+    }
+  )
+
+  it.each(
     ['json', 'sse', 'sse-crlf', 'sse-keepalive'].flatMap((format) =>
       (
         [
@@ -282,23 +402,56 @@ describe('versioned owning-service results', () => {
   )
 
   it.each(
-    ['journey_media_status', 'journey_history'].flatMap((tool) =>
-      ['before-refresh', 'during-exchange', 'during-read', 'during-output'].map(
-        (phase) => ({ tool, phase })
+    [
+      'journey_media_status',
+      'journey_media_start',
+      'journey_media_cancel',
+      'journey_history'
+    ].flatMap((tool) =>
+      [
+        'before-refresh',
+        'during-exchange',
+        'during-read',
+        'during-output'
+      ].flatMap((phase) =>
+        ['json', 'sse'].map((format) => ({ tool, phase, format }))
       )
     )
   )(
-    'withholds $tool output when the deadline expires $phase',
-    async ({ tool, phase }) => {
+    'withholds $tool output over $format when the deadline expires $phase',
+    async ({ tool, phase, format }) => {
       vi.useFakeTimers()
       const deadlineAt = Date.now() + config().requestDeadlineMs
       const request: ReadRequest =
         tool === 'journey_history'
           ? { tool, input: { journeyId: 'journey' } }
-          : {
-              tool: 'journey_media_status',
-              input: { journeyId: 'journey', jobId: randomUUID(), resume: true }
-            }
+          : tool === 'journey_media_start'
+            ? {
+                tool,
+                input: {
+                  journeyId: 'journey',
+                  kind: 'image_generation',
+                  prompt: 'Synthetic generation',
+                  idempotencyKey: 'generation'
+                }
+              }
+            : tool === 'journey_media_cancel'
+              ? {
+                  tool,
+                  input: {
+                    journeyId: 'journey',
+                    jobId: randomUUID(),
+                    idempotencyKey: 'cancel'
+                  }
+                }
+              : {
+                  tool: 'journey_media_status',
+                  input: {
+                    journeyId: 'journey',
+                    jobId: randomUUID(),
+                    resume: true
+                  }
+                }
       const data =
         request.tool === 'journey_history'
           ? {
@@ -314,18 +467,20 @@ describe('versioned owning-service results', () => {
               contractVersion: '1',
               kind: 'media_job',
               state: 'processing',
-              jobId: request.input.jobId
+              jobId:
+                'jobId' in request.input ? request.input.jobId : randomUUID()
             }
       try {
         const reads = session()
         fetchMock.mockResolvedValueOnce(Response.json({ data }))
         const bufferedData = await reads.read(request)
+        const payload = JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          result: { structuredContent: bufferedData }
+        })
         const body = Buffer.from(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: 7,
-            result: { structuredContent: bufferedData }
-          })
+          format === 'json' ? payload : `event: message\ndata: ${payload}\n\n`
         )
         fetchMock
           .mockImplementationOnce(async () => {
@@ -353,7 +508,12 @@ describe('versioned owning-service results', () => {
             vi.setSystemTime(deadlineAt)
             return Response.json({ permitId: randomUUID() })
           })
-        await expect(reads.authorizeOutput(body)).rejects.toThrow()
+        await expect(
+          reads.authorizeOutput(
+            body,
+            format === 'json' ? 'application/json' : 'text/event-stream'
+          )
+        ).rejects.toThrow()
         expect(fetchMock).toHaveBeenCalledTimes(
           phase === 'before-refresh'
             ? 3
