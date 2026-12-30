@@ -172,6 +172,7 @@ export const readTransportRequest = z
       .object({
         request: readRequest,
         stage: z.literal('read'),
+        observeMediaJob: z.literal(true).optional(),
         withholdHistoryMedia: z.literal(true).optional(),
         authoringContractVersion: z.literal('2').optional()
       })
@@ -199,6 +200,13 @@ export const readTransportRequest = z
     (body) =>
       !('withholdHistoryMedia' in body && body.withholdHistoryMedia) ||
       body.request.tool === 'journey_history'
+  )
+  .refine(
+    (body) =>
+      !('observeMediaJob' in body && body.observeMediaJob) ||
+      body.request.tool === 'journey_media_cancel' ||
+      (body.request.tool === 'journey_media_start' &&
+        body.request.input.kind === 'image_generation')
   )
 export const safeReadErrors = [
   'ACCESS_DENIED_OR_NOT_FOUND',

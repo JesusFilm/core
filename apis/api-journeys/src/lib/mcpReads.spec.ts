@@ -366,7 +366,8 @@ function fixture(media = false, languageId = '529') {
     requestInput: ReadRequest = input,
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' = 'read',
-    dataHash?: string
+    dataHash?: string,
+    observeMediaJob?: true
   ) => {
     const credential = signEnvelope(
       { ...claims, ...overrides },
@@ -376,6 +377,7 @@ function fixture(media = false, languageId = '529') {
       readTransportRequest.parse({
         stage,
         request: requestInput,
+        ...(observeMediaJob ? { observeMediaJob } : {}),
         ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
       })
     )
@@ -399,6 +401,99 @@ function fixture(media = false, languageId = '529') {
 
 describe('media status capability routing', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['start', 'cancel'])(
+    'rechecks a %s receipt and forwards read-only observation across a job transition',
+    async (operation) => {
+      const { invoke, journey } = fixture(true)
+      const request = readRequest.parse({
+        tool:
+          operation === 'start'
+            ? 'journey_media_start'
+            : 'journey_media_cancel',
+        input:
+          operation === 'start'
+            ? {
+                journeyId: 'journey',
+                kind: 'image_generation',
+                prompt: 'Synthetic generation',
+                idempotencyKey: 'generate'
+              }
+            : {
+                journeyId: 'journey',
+                jobId: permitId,
+                idempotencyKey: 'cancel'
+              }
+      })
+      const identity = {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        requestHash: fingerprint(request)
+      }
+      const cancellation = {
+        state: 'cancel_requested',
+        completedAt: '2026-12-02T00:00:00.000Z'
+      }
+      let state =
+        operation === 'start' ? 'dispatch_pending' : 'cancel_requested'
+      const media = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          data: {
+            contractVersion: '1',
+            kind: 'media_job',
+            jobId: permitId,
+            state,
+            ...(operation === 'cancel' ? { cancellation } : {})
+          }
+        })
+      )
+      vi.stubGlobal('fetch', media)
+      const response = await invoke(request, identity)
+      expect(response.status).toBe(200)
+      const { data: initial } = await response.json()
+      state = operation === 'start' ? 'processing' : 'cancelled'
+      expect(
+        (await invoke(request, identity, 'output', fingerprint(initial))).status
+      ).toBe(403)
+      const observation = await invoke(
+        request,
+        { ...identity, requestId: randomUUID() },
+        'read',
+        undefined,
+        true
+      )
+      expect(observation.status).toBe(200)
+      const { data: current } = await observation.json()
+      expect(current).toEqual({ ...initial, state })
+      expect(
+        JSON.parse(media.mock.calls.at(-1)?.[1]?.body as string)
+      ).toMatchObject({ request, stage: 'read', observeMediaJob: true })
+      expect(
+        (await invoke(request, identity, 'output', fingerprint(current))).status
+      ).toBe(200)
+      state = 'ready'
+      expect(
+        (await invoke(request, identity, 'output', fingerprint(current))).status
+      ).toBe(403)
+      expect(
+        (
+          await invoke(
+            request,
+            { ...identity, expiresAt: Date.now() - 1 },
+            'read',
+            undefined,
+            true
+          )
+        ).status
+      ).toBe(403)
+      journey.team.userTeams = []
+      const revoked = await invoke(request, identity, 'read', undefined, true)
+      expect(revoked.status).toBe(403)
+      expect(await revoked.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+    }
+  )
 
   it.each(
     (['read', 'output'] as const).flatMap((stage) =>
