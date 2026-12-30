@@ -1844,6 +1844,114 @@ describe('dynamic private owner release', () => {
     }
   )
 
+  it('settles a cancellation conflict and rechecks its ownership, access and grant before output', async () => {
+    const { invoke, db, journey } = fixture(true)
+    const request = readRequest.parse({
+      tool: 'journey_media_cancel',
+      input: {
+        journeyId: 'journey',
+        jobId: permitId,
+        idempotencyKey: 'conflict'
+      }
+    })
+    const identity = {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    }
+    const failure = {
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    }
+    let owned = true
+    let conflict = true
+    const media = vi.fn<typeof fetch>(async (_url, options) => {
+      if (typeof options?.body !== 'string')
+        throw new Error('Expected serialized Media request')
+      const body = JSON.parse(options.body)
+      if (body.stage === 'read')
+        return Response.json({ error: failure.code }, { status: 403 })
+      if (!owned)
+        return Response.json(
+          { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+          { status: 403 }
+        )
+      return Response.json({
+        data: conflict
+          ? failure
+          : { contractVersion: '1', kind: 'media_job', jobId: permitId }
+      })
+    })
+    vi.stubGlobal('fetch', media)
+    try {
+      const response = await invoke(request, identity)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ data: failure })
+      expect(db.mcpReadExecution.update).toHaveBeenCalledWith({
+        where: { id: permitId },
+        data: expect.objectContaining({
+          status: 'settled',
+          failureCode: 'IDEMPOTENCY_KEY_REUSED'
+        })
+      })
+      db.mcpReadExecution.findUnique.mockResolvedValue({
+        status: 'settled',
+        failureCode: failure.code
+      } as never)
+      const output = () =>
+        invoke(request, identity, 'output', fingerprint(failure))
+      expect((await output()).status).toBe(200)
+      expect(
+        (
+          await invoke(
+            request,
+            identity,
+            'output',
+            fingerprint({ ...failure, code: 'LIMIT_EXCEEDED' })
+          )
+        ).status
+      ).toBe(403)
+      conflict = false
+      expect((await output()).status).toBe(403)
+      conflict = true
+      owned = false
+      expect((await output()).status).toBe(403)
+      owned = true
+      journey.aiEditingEnabled = false
+      expect((await output()).status).toBe(403)
+      journey.aiEditingEnabled = true
+      db.journeyProfile.findUnique.mockResolvedValueOnce(null)
+      expect((await output()).status).toBe(403)
+      journey.team.userTeams = []
+      expect((await output()).status).toBe(403)
+      journey.team.userTeams = [{ userId: 'alice', role: 'member' }]
+      vi.mocked(postJson).mockImplementation(async (url) => {
+        if (url.endsWith('/accept')) throw new Error('revoked grant')
+        return url.endsWith('/prepare') ? { permitId } : {}
+      })
+      const revoked = await output()
+      expect(revoked.status).toBe(403)
+      expect(await revoked.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+      const requests = media.mock.calls.map(([, options]) => {
+        if (typeof options?.body !== 'string')
+          throw new Error('Expected serialized Media request')
+        return JSON.parse(options.body)
+      })
+      expect(requests.filter(({ stage }) => stage === 'read')).toHaveLength(1)
+      expect(
+        requests.every((body) => body.request.tool === 'journey_media_cancel')
+      ).toBe(true)
+      expect(requests.slice(1).every(({ stage }) => stage === 'output')).toBe(
+        true
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     { kind: 'image_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
     { kind: 'video_upload', code: 'IDEMPOTENCY_KEY_REUSED' },

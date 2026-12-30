@@ -188,6 +188,45 @@ describe('media upload HTTP boundary without listeners', () => {
     }
   )
 
+  it('observes a protected cancellation conflict without repeating cancellation', async () => {
+    const f = fixture()
+    const request = readRequest.parse({
+      tool: 'journey_media_cancel',
+      input: { journeyId: 'journey', jobId, idempotencyKey: 'generate' }
+    })
+    const failure = {
+      contractVersion: '1' as const,
+      kind: 'read_failure' as const,
+      code: 'IDEMPOTENCY_KEY_REUSED' as const
+    }
+    f.jobs.cancel.mockRejectedValue(new Error('IDEMPOTENCY_KEY_REUSED'))
+    const initial = await f.send(request, 'read')
+    expect(initial.status).toBe(403)
+    expect(await initial.json()).toEqual({ error: failure.code })
+    f.jobs.observeForOutput.mockResolvedValue({
+      data: failure,
+      permitId: jobId
+    })
+    for (let retry = 0; retry < 2; retry++) {
+      const response = await f.send(request, 'output')
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ data: failure })
+    }
+    f.jobs.observeForOutput.mockRejectedValue(
+      new Error('ACCESS_DENIED_OR_NOT_FOUND')
+    )
+    const revoked = await f.send(request, 'output')
+    expect(revoked.status).toBe(403)
+    expect(await revoked.json()).toEqual({
+      error: 'ACCESS_DENIED_OR_NOT_FOUND'
+    })
+    expect(f.jobs.cancel).toHaveBeenCalledOnce()
+    expect(f.jobs.admit).not.toHaveBeenCalled()
+    expect(f.jobs.resume).not.toHaveBeenCalled()
+    f.response.emit('finish')
+    expect(f.jobs.closeOutput).toHaveBeenCalledTimes(2)
+  })
+
   it('denies the retired browser continuation for every method', async () => {
     const f = fixture()
     for (const method of ['GET', 'POST', 'PUT', 'OPTIONS']) {

@@ -71,8 +71,10 @@ export async function mediaRequest(
     ) {
       const request = readRequest.parse(body.request)
       if (
-        request.tool === 'journey_media_start' &&
-        request.input.kind === 'image_generation'
+        (request.tool === 'journey_media_start' &&
+          request.input.kind === 'image_generation') ||
+        (request.tool === 'journey_media_cancel' &&
+          value.error === 'IDEMPOTENCY_KEY_REUSED')
       )
         return readFailure.parse({
           contractVersion: '1',

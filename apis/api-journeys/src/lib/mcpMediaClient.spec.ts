@@ -34,6 +34,32 @@ const owner: JourneyReadsConfig & { media: typeof config } = {
 describe('owning Media transport failures', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('returns a protected conflict for a verified cancellation key collision', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ error: 'IDEMPOTENCY_KEY_REUSED' }, { status: 403 })
+      )
+    vi.stubGlobal('fetch', fetcher)
+    await expect(
+      mediaRequest(config, 'credential', {
+        request: {
+          tool: 'journey_media_cancel',
+          input: {
+            journeyId: 'journey',
+            jobId: '11111111-1111-4111-8111-111111111111',
+            idempotencyKey: 'conflict'
+          }
+        }
+      })
+    ).resolves.toEqual({
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    })
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
   it.each(
     (['duplicate', 'redo'] as const).flatMap((operation) =>
       [false, true].map((reversed) => ({ operation, reversed }))
@@ -387,6 +413,7 @@ describe('owning Media transport failures', () => {
   it('reports refused and malformed dependencies as unavailable without raw provider output', async () => {
     for (const fetcher of [
       vi.fn().mockRejectedValue(new Error('ECONNREFUSED private sentinel')),
+      vi.fn().mockRejectedValue(new Error('IDEMPOTENCY_KEY_REUSED')),
       vi
         .fn()
         .mockResolvedValue(new Response('private sentinel', { status: 502 }))

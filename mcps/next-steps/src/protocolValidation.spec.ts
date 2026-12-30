@@ -1067,23 +1067,163 @@ describe('media allocation conflict results', () => {
     }
   )
 
-  it.each([
-    'IDEMPOTENCY_KEY_REUSED',
-    'LIMIT_EXCEEDED',
-    'ACCESS_DENIED_OR_NOT_FOUND'
-  ])('masks the unverified %s exception at tools/call', async (code) => {
-    const read = vi.fn<ReadSession['read']>().mockRejectedValue(new Error(code))
+  it.each(['start key', 'another cancellation key'])(
+    'returns a typed cancellation conflict for a reused %s at tools/call',
+    async (collision) => {
+      const jobId = '11111111-1111-4111-8111-111111111111'
+      const original =
+        collision === 'start key'
+          ? readRequest.parse({
+              tool: 'journey_media_start',
+              input: startInput('image_generation')
+            })
+          : readRequest.parse({
+              tool: 'journey_media_cancel',
+              input: {
+                journeyId: 'journey',
+                jobId,
+                idempotencyKey: 'shared-key'
+              }
+            })
+      const changed = {
+        tool: 'journey_media_cancel' as const,
+        input: {
+          journeyId: 'journey',
+          jobId:
+            collision === 'start key'
+              ? jobId
+              : '22222222-2222-4222-8222-222222222222',
+          idempotencyKey: 'shared-key'
+        }
+      }
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'read_failure',
+        code: 'IDEMPOTENCY_KEY_REUSED'
+      }
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockResolvedValueOnce({
+          contractVersion: '1',
+          kind: 'media_job',
+          jobId
+        })
+        .mockResolvedValue(failure)
+      await withProtocol(read, async (call) => {
+        await call(original.tool, original.input)
+        for (let retry = 0; retry < 2; retry++)
+          expect(await call(changed.tool, changed.input)).toMatchObject({
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: 'IDEMPOTENCY_KEY_REUSED' }],
+              structuredContent: failure
+            }
+          })
+        expect(read.mock.calls.map(([request]) => request)).toEqual([
+          original,
+          changed,
+          changed
+        ])
+      })
+    }
+  )
+
+  it('preserves exact cancellation replay and denies a revoked grant at tools/call', async () => {
+    const input = {
+      journeyId: 'journey',
+      jobId: '11111111-1111-4111-8111-111111111111',
+      idempotencyKey: 'cancel'
+    }
+    const cancellation = {
+      contractVersion: '1' as const,
+      kind: 'media_job',
+      jobId: input.jobId,
+      state: 'cancel_requested',
+      cancellation: {
+        state: 'cancel_requested',
+        completedAt: '2026-12-02T00:00:00.000Z'
+      }
+    }
+    const conflict = {
+      contractVersion: '1' as const,
+      kind: 'read_failure',
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    }
+    const read = vi
+      .fn<ReadSession['read']>()
+      .mockResolvedValueOnce(cancellation)
+      .mockResolvedValueOnce(cancellation)
+      .mockResolvedValueOnce(conflict)
+      .mockRejectedValue(new Error('ACCESS_DENIED_OR_NOT_FOUND'))
     await withProtocol(read, async (call) => {
-      expect(
-        await call('journey_media_start', startInput('image_upload'))
-      ).toMatchObject({
+      const first = await call('journey_media_cancel', input)
+      const replay = await call('journey_media_cancel', input)
+      const result = z.object({ result: z.unknown() })
+      expect(result.parse(first).result).toEqual(result.parse(replay).result)
+      expect(first).toMatchObject({
+        result: { structuredContent: cancellation }
+      })
+      const changed = { ...input, idempotencyKey: 'generation-key' }
+      expect(await call('journey_media_cancel', changed)).toMatchObject({
+        result: { isError: true, structuredContent: conflict }
+      })
+      const denied = await call('journey_media_cancel', changed)
+      expect(denied).toMatchObject({
         result: {
           isError: true,
           structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
         }
       })
+      expect(JSON.stringify(denied)).not.toContain(input.jobId)
+      expect(JSON.stringify(denied)).not.toContain('IDEMPOTENCY_KEY_REUSED')
+      expect(JSON.stringify(denied)).not.toContain('completedAt')
+      expect(read.mock.calls.map(([request]) => request)).toEqual(
+        [input, input, changed, changed].map((input) => ({
+          tool: 'journey_media_cancel',
+          input
+        }))
+      )
     })
   })
+
+  it.each(
+    [
+      'IDEMPOTENCY_KEY_REUSED',
+      'LIMIT_EXCEEDED',
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    ].flatMap((code) =>
+      ['journey_media_start', 'journey_media_cancel'].map((tool) => ({
+        code,
+        tool
+      }))
+    )
+  )(
+    'masks the unverified $code exception for $tool at tools/call',
+    async ({ code, tool }) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error(code))
+      await withProtocol(read, async (call) => {
+        expect(
+          await call(
+            tool,
+            tool === 'journey_media_start'
+              ? startInput('image_upload')
+              : {
+                  journeyId: 'journey',
+                  jobId: '11111111-1111-4111-8111-111111111111',
+                  idempotencyKey: 'cancel'
+                }
+          )
+        ).toMatchObject({
+          result: {
+            isError: true,
+            structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
+          }
+        })
+      })
+    }
+  )
 })
 
 describe('file quota protocol', () => {
