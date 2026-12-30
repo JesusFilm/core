@@ -201,6 +201,14 @@ export async function planStructure(
       : typeof state.journey.languageId === 'string'
         ? state.journey.languageId
         : media?.languageId
+  const websiteCommand = commands.find(
+    (command) =>
+      command.type === 'journey_appearance_set' && command.website !== undefined
+  )
+  const finalWebsite =
+    websiteCommand?.type === 'journey_appearance_set'
+      ? websiteCommand.website === true
+      : state.journey.website === true
   const originalPositions = commands.some(
     (command) =>
       command.type === 'step_add' || command.type === 'step_duplicate'
@@ -1044,6 +1052,7 @@ export async function planStructure(
         resolve,
         claim,
         now,
+        playbackWebsite: finalWebsite,
         media: media
           ? {
               ...media,
