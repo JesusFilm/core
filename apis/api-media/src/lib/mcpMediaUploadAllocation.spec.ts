@@ -1,8 +1,8 @@
 import { GraphQLError } from 'graphql'
 
 import {
-  Prisma,
   type McpMediaExecution,
+  Prisma,
   configureMediaWriteGuard,
   mediaTransactionScope
 } from '@core/prisma/media/client'
@@ -46,13 +46,15 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
     receipts.set(receipt.id, receipt)
     return Promise.resolve(receipt) as never
   })
-  prismaMock.mcpMediaExecution.updateMany.mockImplementation(({ where, data }) => {
-    const receipt = receipts.get(where?.id as string)
-    if (!receipt || receipt.status !== where?.status)
-      return Promise.resolve({ count: 0 }) as never
-    Object.assign(receipt, data)
-    return Promise.resolve({ count: 1 }) as never
-  })
+  prismaMock.mcpMediaExecution.updateMany.mockImplementation(
+    ({ where, data }) => {
+      const receipt = receipts.get(where?.id as string)
+      if (!receipt || receipt.status !== where?.status)
+        return Promise.resolve({ count: 0 }) as never
+      Object.assign(receipt, data)
+      return Promise.resolve({ count: 1 }) as never
+    }
+  )
   let sourceBusy = false
   const sourceGuard = vi.fn()
   configureMediaWriteGuard(async (_intent, operation) => {
@@ -175,7 +177,8 @@ describe('Media upload allocation lifecycle', () => {
     'fences a late original %s callback while keeping its key spent and restoring capacity',
     async (kind) => {
       const f = fixture(kind)
-      const entered = deferred(), resume = deferred()
+      const entered = deferred(),
+        resume = deferred()
       f.context.allocate = async (operation) => {
         entered.resolve()
         await resume.promise

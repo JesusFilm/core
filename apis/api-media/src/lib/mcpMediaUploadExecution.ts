@@ -176,7 +176,9 @@ export function createUploadExecutor(
                   ? 'upload_abandoned'
                   : 'upload_fenced',
               completedAt: new Date(),
-              ...(['upload_reserved', 'upload_prepared'].includes(receipt.status)
+              ...(['upload_reserved', 'upload_prepared'].includes(
+                receipt.status
+              )
                 ? {
                     staging: {
                       ...(receipt.staging &&

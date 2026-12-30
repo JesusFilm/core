@@ -361,7 +361,9 @@ describe('file provider allocation execution', () => {
     vi.mocked(retainUndispatchedUpload).mockRejectedValueOnce(
       new Error('Evidence write unavailable')
     )
-    await expect(f.executor.recover()).rejects.toThrow('Evidence write unavailable')
+    await expect(f.executor.recover()).rejects.toThrow(
+      'Evidence write unavailable'
+    )
     expect(f.receipts.get(id)).toMatchObject({
       status: 'upload_abandoned',
       reportedAt: null
@@ -402,7 +404,9 @@ describe('file provider allocation execution', () => {
   })
 
   it('prevents a late original executor from sending after prepared recovery', async () => {
-    const f = fixture(), entered = deferred(), resume = deferred()
+    const f = fixture(),
+      entered = deferred(),
+      resume = deferred()
     const provider = vi.fn(async () => 'allocated')
     let checks = 0
     f.context.check = async () => {
