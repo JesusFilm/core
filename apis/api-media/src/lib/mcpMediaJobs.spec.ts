@@ -159,6 +159,13 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   media.mcpMediaExecution.findUniqueOrThrow.mockImplementation((args) =>
     resolved(receipts.get(args.where.id!))
   )
+  media.mcpMediaExecution.updateMany.mockImplementation(({ where, data }) => {
+    const receipt = receipts.get(where?.id as string)
+    if (!receipt || receipt.status !== where?.status)
+      return resolved({ count: 0 })
+    Object.assign(receipt, data)
+    return resolved({ count: 1 })
+  })
   media.mcpMediaExecution.update.mockImplementation((args) => {
     const receipt = receipts.get(args.where.id!)!
     Object.assign(receipt, args.data)

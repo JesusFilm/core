@@ -25,7 +25,12 @@ export function createUploadExecutor(
     const receipt = await db.mcpMediaExecution.findUniqueOrThrow({
       where: { id }
     })
-    if (!['upload_settled', 'upload_fenced'].includes(receipt.status)) return
+    if (
+      !['upload_settled', 'upload_fenced', 'upload_abandoned'].includes(
+        receipt.status
+      )
+    )
+      return
     const evidence = z
       .object({
         undispatched: z.literal(true),
@@ -41,9 +46,10 @@ export function createUploadExecutor(
       .safeParse(receipt.staging)
     if (evidence.success)
       await retainUndispatchedUpload(db, evidence.data.uploadClaim)
-    z.object({ settled: z.literal(true) }).parse(
-      await authority('settle', { permitId: id })
-    )
+    if (receipt.status !== 'upload_abandoned')
+      z.object({ settled: z.literal(true) }).parse(
+        await authority('settle', { permitId: id })
+      )
     await db.mcpMediaExecution.update({
       where: { id },
       data: { reportedAt: new Date() }
@@ -138,6 +144,8 @@ export function createUploadExecutor(
           reportedAt: null,
           status: {
             in: [
+              'upload_reserved',
+              'upload_abandoned',
               'upload_prepared',
               'upload_sending',
               'upload_settled',
@@ -153,7 +161,7 @@ export function createUploadExecutor(
       after = pending[pending.length - 1].id
       for (const receipt of pending) {
         if (
-          (receipt.status === 'upload_prepared' &&
+          (['upload_reserved', 'upload_prepared'].includes(receipt.status) &&
             receipt.createdAt.getTime() + 120000 <= Date.now()) ||
           (receipt.status === 'upload_sending' &&
             (await mediaExecutorStopped(receipt.executor)))
@@ -163,9 +171,12 @@ export function createUploadExecutor(
           await db.mcpMediaExecution.updateMany({
             where: { id: receipt.id, status: receipt.status },
             data: {
-              status: 'upload_fenced',
+              status:
+                receipt.status === 'upload_reserved'
+                  ? 'upload_abandoned'
+                  : 'upload_fenced',
               completedAt: new Date(),
-              ...(receipt.status === 'upload_prepared'
+              ...(['upload_reserved', 'upload_prepared'].includes(receipt.status)
                 ? {
                     staging: {
                       ...(receipt.staging &&

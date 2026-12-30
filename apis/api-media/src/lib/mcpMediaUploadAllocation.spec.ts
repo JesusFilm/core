@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import {
   Prisma,
+  type McpMediaExecution,
   configureMediaWriteGuard,
   mediaTransactionScope
 } from '@core/prisma/media/client'
@@ -20,6 +21,7 @@ import {
   allocateMcpVideoUpload,
   reserveMcpUpload
 } from './mcpMediaUpload'
+import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
 
 function deferred() {
   let resolve!: () => void
@@ -31,6 +33,26 @@ function deferred() {
 
 function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
   const allocations = mockMediaAllocations(prismaMock)
+  const receipts = new Map<string, McpMediaExecution>()
+  prismaMock.mcpMediaExecution.create.mockImplementation(({ data }) => {
+    const receipt = {
+      createdAt: new Date(),
+      jobId: null,
+      executor: null,
+      completedAt: null,
+      reportedAt: null,
+      ...data
+    } as McpMediaExecution
+    receipts.set(receipt.id, receipt)
+    return Promise.resolve(receipt) as never
+  })
+  prismaMock.mcpMediaExecution.updateMany.mockImplementation(({ where, data }) => {
+    const receipt = receipts.get(where?.id as string)
+    if (!receipt || receipt.status !== where?.status)
+      return Promise.resolve({ count: 0 }) as never
+    Object.assign(receipt, data)
+    return Promise.resolve({ count: 1 }) as never
+  })
   let sourceBusy = false
   const sourceGuard = vi.fn()
   configureMediaWriteGuard(async (_intent, operation) => {
@@ -118,6 +140,7 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
       : allocateMcpVideoUpload(context, {}, provider)
   return {
     allocations,
+    receipts,
     sourceGuard,
     lockSource: () => {
       sourceBusy = true
@@ -147,6 +170,73 @@ describe('Media upload allocation lifecycle', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'fences a late original %s callback while keeping its key spent and restoring capacity',
+    async (kind) => {
+      const f = fixture(kind)
+      const entered = deferred(), resume = deferred()
+      f.context.allocate = async (operation) => {
+        entered.resolve()
+        await resume.promise
+        return operation()
+      }
+      const original = f.allocate()
+      await entered.promise
+      const allocation = [...f.allocations.values()][0]
+      const receipt = [...f.receipts.values()][0]
+      receipt.status = 'upload_abandoned'
+      await retainUndispatchedUpload(prismaMock, allocation)
+      resume.resolve()
+      await expect(original).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      expect(f.provider).not.toHaveBeenCalled()
+      expect(allocation.uploadTerminal).toBe('executor:undispatched')
+      await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      if (f.context.input.tool !== 'journey_media_start')
+        throw new Error('Wrong fixture')
+      f.context.allocate = (operation) => operation()
+      for (const key of ['fresh-one', 'fresh-two']) {
+        f.context.input.input.idempotencyKey = key
+        await expect(f.allocate()).resolves.toBeDefined()
+      }
+      f.context.input.input.idempotencyKey = 'fresh-three'
+      await expect(f.allocate()).rejects.toMatchObject({
+        extensions: { code: 'LIMIT_EXCEEDED' }
+      })
+      expect(f.provider).toHaveBeenCalledTimes(2)
+      expect(f.allocations.size).toBe(3)
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'commits fenceable evidence with a fresh %s reservation before executor creation',
+    async (kind) => {
+      const f = fixture(kind)
+      const journal = vi.fn()
+      prismaMock.mcpMediaExecution.create.mockImplementationOnce(({ data }) => {
+        expect(mediaTransactionScope.getStore()).toBe(prismaMock)
+        expect(f.allocations.size).toBe(1)
+        expect(f.records.size).toBe(1)
+        journal(data)
+        return Promise.resolve(data) as never
+      })
+      const reservation = await reserveMcpUpload(f.context)
+      expect(journal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'upload_reserved',
+          staging: {
+            uploadClaim: expect.objectContaining({
+              resourceId: reservation.id,
+              key: 'file',
+              userId: 'alice',
+              kind
+            })
+          }
+        })
+      )
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
 
   it.each(['image_upload', 'video_upload'] as const)(
     'keeps a fresh %s key available when an Admin deletion holds the source guard',

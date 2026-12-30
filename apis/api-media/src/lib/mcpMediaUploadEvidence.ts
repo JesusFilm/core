@@ -32,6 +32,10 @@ export interface UploadObservation {
   assetId?: string
 }
 
+export function uploadReservationId(resourceId: string) {
+  return `upload-reservation:${resourceId}`
+}
+
 export async function withUploadUserLock<T>(
   media: PrismaClient,
   userId: string,
