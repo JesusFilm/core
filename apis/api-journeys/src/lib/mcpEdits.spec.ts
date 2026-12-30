@@ -4632,6 +4632,117 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().history[0].undone).toBe(false)
   })
 
+  it.each(
+    [true, false].flatMap((website) =>
+      [true, false].flatMap((appearanceFirst) =>
+        (['default', 'source fill', 'settings fill'] as const).map(
+          (playback) => ({ website, appearanceFirst, playback })
+        )
+      )
+    )
+  )(
+    'plans and commits Mux $playback for final website $website, appearance first: $appearanceFirst',
+    async ({ website, appearanceFirst, playback }) => {
+      const authority = featureAuthority()
+      let accepted = false
+      const { invoke, edit, state, journey } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept') accepted = true
+          }
+        },
+        true
+      )
+      journey.website = !website
+      state().blocks.splice(2)
+      const source = { source: 'mux', videoId: 'ready-video' } as const
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: false,
+        website: journey.website,
+        languageId: journey.languageId,
+        sources: new Map([
+          [
+            mediaSourceKey(source),
+            {
+              kind: 'video',
+              source: 'mux',
+              videoId: source.videoId,
+              videoVariantLanguageId: null,
+              title: 'Controlled video',
+              description: null,
+              image: null,
+              duration: 60,
+              subtitleLanguageIds: [],
+              subtitleStatus: 'ready'
+            }
+          ]
+        ])
+      })
+      const appearance: EditInput['commands'][number] = {
+        type: 'journey_appearance_set',
+        website
+      }
+      const video: EditInput['commands'] = [
+        {
+          type: 'block_add',
+          key: 'video',
+          card: { id: 'card' },
+          content: { kind: 'video' },
+          placement: { position: 'end' }
+        },
+        {
+          type: 'video_source_set',
+          block: { local: 'video' },
+          source,
+          ...(playback === 'source fill'
+            ? { settings: { objectFit: 'fill' as const } }
+            : {})
+        }
+      ]
+      if (playback === 'settings fill')
+        video.push({
+          type: 'video_settings_set',
+          block: { local: 'video' },
+          objectFit: 'fill'
+        })
+      const before = structuredClone(state())
+      const response = await invoke(
+        edit(appearanceFirst ? [appearance, ...video] : [...video, appearance])
+      )
+      const result = await response.json()
+      if (website && playback !== 'default') {
+        expect(response.status).toBe(403)
+        expect(result).toEqual({ error: 'VALIDATION_FAILED' })
+        expect(accepted).toBe(false)
+        expect(journey.website).toBe(!website)
+        expect(state()).toEqual(before)
+        return
+      }
+      expect(response.status, JSON.stringify(result)).toBe(200)
+      expect(accepted).toBe(true)
+      expect(journey.website).toBe(website)
+      expect(
+        state().blocks.find(({ id }) => id === result.data.idMap.video)
+      ).toMatchObject({
+        source: 'mux',
+        videoId: source.videoId,
+        objectFit: playback !== 'default' ? 'fill' : website ? 'fit' : null,
+        startAt: 0,
+        endAt: 60,
+        autoplay: true,
+        muted: false,
+        showGeneratedSubtitles: false,
+        subtitleLanguageId: null
+      })
+      expect(state().revision).toBe(3n)
+      expect(state().history).toHaveLength(1)
+      expect(authority.requests.map(({ phase }) => phase)).toEqual([
+        'planning',
+        'commit'
+      ])
+    }
+  )
+
   it('restores null Website Mode and foreground Mux fill exactly through undo and redo', async () => {
     featureAuthority()
     const { invoke, edit, state, journey } = fixture({}, true)

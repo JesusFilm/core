@@ -234,11 +234,17 @@ describe('owning structure planner', () => {
 
     it.each(
       (['gesture', 'final'] as const).flatMap((pass) =>
-        [true, false].map((website) => ({ pass, website }))
+        [true, false].flatMap((website) =>
+          [true, false].map((appearanceFirst) => ({
+            pass,
+            website,
+            appearanceFirst
+          }))
+        )
       )
     )(
-      'checks video fit against planned website $website during $pass validation',
-      async ({ pass, website }) => {
+      'checks video fit against planned website $website during $pass validation, appearance first: $appearanceFirst',
+      async ({ pass, website, appearanceFirst }) => {
         const commands: StructureCommands = [
           { type: 'journey_appearance_set', website },
           ...videoCommands('21046').slice(1)
@@ -249,7 +255,11 @@ describe('owning structure planner', () => {
         const saving = planStructure(
           tx,
           { ...journey, website: pass === 'gesture' ? !website : false },
-          pass === 'gesture' ? commands : commands.slice(1),
+          pass === 'gesture'
+            ? appearanceFirst
+              ? commands
+              : [...commands.slice(1), commands[0]]
+            : commands.slice(1),
           { ...media, website: pass === 'gesture' ? !website : false },
           undefined,
           undefined,
@@ -276,6 +286,58 @@ describe('owning structure planner', () => {
         if (website)
           await expect(validating).rejects.toThrow('VALIDATION_FAILED')
         else await expect(validating).resolves.toBeUndefined()
+      }
+    )
+
+    it.each([true, false])(
+      'preserves ordered logo authorization, appearance first: %s',
+      async (appearanceFirst) => {
+        const logoSource = { source: 'library', id: 'logo' } as const
+        const appearance: StructureCommands[number] = {
+          type: 'journey_appearance_set',
+          website: true
+        }
+        const logo: StructureCommands[number] = {
+          type: 'media_slot_set',
+          target: { slot: 'logo' },
+          media: { kind: 'image', source: logoSource }
+        }
+        const saving = planStructure(
+          tx,
+          journey,
+          appearanceFirst ? [appearance, logo] : [logo, appearance],
+          {
+            ...media,
+            sources: new Map([
+              [
+                mediaSourceKey(logoSource),
+                {
+                  kind: 'image',
+                  src: 'https://imagedelivery.net/account/logo/public',
+                  width: 800,
+                  height: 600,
+                  blurhash: 'trusted'
+                }
+              ]
+            ])
+          },
+          undefined,
+          undefined,
+          { actorId: 'alice', check: async () => true }
+        )
+        if (appearanceFirst) {
+          await expect(saving).resolves.toMatchObject({
+            journeyPatch: {
+              website: true,
+              logoImageBlockId: expect.any(String)
+            },
+            requiredFeatures: ['websiteMode']
+          })
+          return
+        }
+        await expect(saving).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+        expect(tx.block.create).not.toHaveBeenCalled()
+        expect(tx.journey.update).not.toHaveBeenCalled()
       }
     )
   })

@@ -34,6 +34,7 @@ interface ProjectionContext {
   claim: (id: string, field: string) => void
   now: string
   media?: MediaProjection
+  playbackWebsite?: boolean
 }
 function invalid(): never {
   throw new Error('VALIDATION_FAILED')
@@ -117,7 +118,14 @@ export function applyMedia(
   command: MediaCommand,
   context: ProjectionContext
 ): void {
-  const { state, resolve, claim, now, media } = context
+  const {
+    state,
+    resolve,
+    claim,
+    now,
+    media,
+    playbackWebsite = media?.website === true
+  } = context
   const get = (id: string, typename?: string): BlockState => {
     const row = state.blocks.get(id)
     if (!live(row) || (typename && row.typename !== typename)) denied()
@@ -224,7 +232,7 @@ export function applyMedia(
   ): void => {
     const isBackground = background(row)
     validatePlayback(row, metadata, {
-      website: media?.website === true,
+      website: playbackWebsite,
       background: isBackground,
       validateSubtitles,
       languageId: media?.languageId
@@ -249,7 +257,7 @@ export function applyMedia(
       endAt: value.duration,
       subtitleLanguageId: null,
       showGeneratedSubtitles: false,
-      ...(value.source === 'youTube' || media?.website === true
+      ...(value.source === 'youTube' || playbackWebsite
         ? { objectFit: 'fit' }
         : {}),
       ...(background(row) ? { muted: true, autoplay: true } : {}),
