@@ -76,7 +76,14 @@ describe('MutationActivityLink', () => {
       })
     }
     expect(activity.snapshot().pending).toBe(0)
-    expect(activity['settledById'].size).toBe(0)
+    expect(
+      activity.snapshot(
+        new Set([
+          'block-a',
+          ...Array.from({ length: 1000 }, (_, index) => 'x'.repeat(index + 1))
+        ])
+      ).settled
+    ).toBe(0)
     client.stop()
   })
 
@@ -113,7 +120,13 @@ describe('MutationActivityLink', () => {
       revision: 1001,
       settled: 1001
     })
-    expect(activity['settledById'].size).toBe(2)
+    expect(
+      activity.snapshot(
+        new Set(
+          Array.from({ length: 1000 }, (_, index) => 'x'.repeat(index + 1))
+        )
+      ).settled
+    ).toBe(0)
     expect(activity.snapshot(new Set(['block-a'])).settled).toBe(1001)
     expect(activity.snapshot(new Set(['unrelated-literal', 'x'])).settled).toBe(
       0
@@ -124,7 +137,16 @@ describe('MutationActivityLink', () => {
     newer.release()
     expect(activity.snapshot(new Set(['block-a'])).settled).toBe(1001)
     overlapping.release()
-    expect(activity['settledById'].size).toBe(0)
+    expect(
+      activity.snapshot(
+        new Set([
+          'old-child',
+          'block-a',
+          'unrelated-literal',
+          ...Array.from({ length: 1000 }, (_, index) => 'x'.repeat(index + 1))
+        ])
+      ).settled
+    ).toBe(0)
     const nextRead = activity.beginRead()
     expect(activity.snapshot(new Set(['block-a'])).settled).toBe(0)
     nextRead.release()
@@ -132,6 +154,38 @@ describe('MutationActivityLink', () => {
   })
 
   it.each([
+    {
+      name: 'a nested description translation target',
+      document: `mutation Translate($form: JourneyCustomizationDescriptionTranslateInput!) {
+        translated: journeyCustomizationDescriptionTranslate(input: $form) { id }
+      }`,
+      variables: {
+        form: {
+          journeyId: 'written-journey',
+          sourceLanguageName: 'journey-b',
+          targetLanguageName: 'authorization-team'
+        }
+      },
+      data: { translated: { id: 'written-journey' } },
+      targets: ['written-journey']
+    },
+    {
+      name: 'a nested Journey translation target',
+      document: `mutation Translate($form: JourneyAiTranslateInput!) {
+        translated: journeyAiTranslateCreate(input: $form) { id }
+      }`,
+      variables: {
+        form: {
+          journeyId: 'written-journey',
+          name: 'journey-b',
+          journeyLanguageName: 'authorization-team',
+          textLanguageId: 'journey-b',
+          textLanguageName: 'authorization-team'
+        }
+      },
+      data: { translated: { id: 'written-journey' } },
+      targets: ['written-journey']
+    },
     {
       name: 'nested block creation with a parent and an unrelated text value',
       document: `mutation Create($form: TypographyBlockCreateInput!) {

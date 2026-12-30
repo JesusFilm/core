@@ -76,6 +76,8 @@ const writeTargetPaths: Readonly<Record<string, readonly string[]>> = {
   journeyDuplicate: [],
   journeyProfileUpdate: [],
   journeyUpdate: ['id'],
+  journeyAiTranslateCreate: ['input.journeyId'],
+  journeyCustomizationDescriptionTranslate: ['input.journeyId'],
   journeyThemeCreate: ['input.journeyId'],
   qrCodeCreate: [],
   teamUpdate: ['id'],

@@ -253,6 +253,7 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
       const update = updateMock(row.id, { url: FRENCH_URL }, row)
       update.delay = 150
       const activity = new MutationActivityLink()
+      const read = activity.beginRead()
       const link = ApolloLink.from([
         activity,
         new MockLink([getCampaignMockFor(campaignWithRegions), update])
@@ -279,6 +280,7 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
       expect(
         screen.getByTestId(action === 'Link French' ? 'French' : 'English')
       ).toHaveTextContent(frJourney.id)
+      read.release()
     }
   )
 
@@ -329,6 +331,7 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
     )
     restoreText.delay = 200
     const activity = new MutationActivityLink()
+    const read = activity.beginRead()
     const link = ApolloLink.from([
       activity,
       new MockLink([
@@ -364,6 +367,7 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
     expect(screen.getByTestId('English')).toHaveTextContent(
       'eurJourneyId|My Outreach title|true'
     )
+    read.release()
   })
 
   it('restores the originating focus for undo and redo after navigating during a delayed swap', async () => {

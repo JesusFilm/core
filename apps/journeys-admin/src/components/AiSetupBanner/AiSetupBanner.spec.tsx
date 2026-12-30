@@ -25,7 +25,10 @@ import type {
   CreateAiStarterVariables
 } from '../../../__generated__/CreateAiStarter'
 import { JourneyStatus } from '../../../__generated__/globalTypes'
-import { getMutationActivity } from '../../libs/apolloClient'
+import {
+  beginMutationActivityRead,
+  getMutationActivity
+} from '../../libs/apolloClient'
 import { getEditorSnapshotLink } from '../../libs/apolloClient/apolloClient'
 import { cache as createCache } from '../../libs/apolloClient/cache'
 import {
@@ -59,6 +62,7 @@ const session = vi.hoisted(() => ({
   teamId: 'team'
 }))
 vi.mock('../../libs/apolloClient', () => ({
+  beginMutationActivityRead: vi.fn(() => ({ release: () => undefined })),
   getMutationActivity: vi.fn()
 }))
 vi.mock('../../libs/apolloClient/apolloClient', () => ({
@@ -331,6 +335,9 @@ describe('AiSetupBanner', () => {
   const writeText = vi.fn(async () => undefined)
 
   beforeEach(() => {
+    vi.mocked(beginMutationActivityRead).mockReturnValue({
+      release: () => undefined
+    })
     Object.assign(session, {
       accountId: 'alice',
       firebaseId: 'alice',
@@ -908,6 +915,9 @@ describe('AiSetupBanner', () => {
       const snapshots = new EditorSnapshotLink()
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
+      )
+      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+        activity.beginRead()
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const team = {

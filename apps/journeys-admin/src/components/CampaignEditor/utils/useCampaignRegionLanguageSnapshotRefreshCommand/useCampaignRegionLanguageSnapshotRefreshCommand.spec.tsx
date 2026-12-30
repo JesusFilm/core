@@ -173,6 +173,7 @@ describe('useCampaignRegionLanguageSnapshotRefreshCommand', () => {
 
   it('tracks the linked Journey through refresh, undo and redo while unrelated Journeys stay independent', async () => {
     const activity = new MutationActivityLink()
+    const read = activity.beginRead()
     const campaign = {
       ...campaignWithRegions,
       regions: campaignWithRegions.regions.map((region) =>
@@ -213,6 +214,7 @@ describe('useCampaignRegionLanguageSnapshotRefreshCommand', () => {
     expect(screen.getByTestId('Snapshot')).toHaveTextContent(
       'Outreach in Europe 2026|The journey as it reads now.'
     )
+    read.release()
   })
 
   it('captures each queued refresh snapshot at execution and retains it through replay', async () => {

@@ -141,11 +141,14 @@ vi.mock('../apolloClient/apolloClient', () => ({
   getEditorSnapshotLink: vi.fn()
 }))
 
-beforeEach(() => {
-  vi.mocked(beginMutationActivityRead).mockReturnValue({
-    release: () => undefined
-  })
-})
+function mockMutationActivity(activity: MutationActivityLink): void {
+  vi.mocked(getMutationActivity).mockImplementation((ids) =>
+    activity.snapshot(ids)
+  )
+  vi.mocked(beginMutationActivityRead).mockImplementation(() =>
+    activity.beginRead()
+  )
+}
 
 const initialJourney: GetAdminJourney['journey'] = {
   ...defaultJourney,
@@ -671,6 +674,12 @@ async function setup(
 }
 
 describe('Admin authorization lifetimes', () => {
+  beforeEach(() => {
+    vi.mocked(beginMutationActivityRead).mockReturnValue({
+      release: () => undefined
+    })
+  })
+
   function setupAuthorization() {
     let authorized = true
     let readError: Error | undefined
@@ -970,17 +979,18 @@ describe('Admin authorization lifetimes', () => {
 })
 
 describe('automatic Admin snapshot application', () => {
+  beforeEach(() => {
+    vi.mocked(beginMutationActivityRead).mockReturnValue({
+      release: () => undefined
+    })
+  })
+
   it.each(['content', 'read-only Host reference'])(
     'opens and refreshes Journey B while an unrelated write uses its ID as %s',
     async (reference) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        activity.beginRead()
-      )
+      mockMutationActivity(activity)
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       let currentNotice = notice
       let subscriptionObserver: Observer<ApolloLink.Result> | undefined
@@ -1128,12 +1138,7 @@ describe('automatic Admin snapshot application', () => {
     async ({ cached, timing, write }) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        activity.beginRead()
-      )
+      mockMutationActivity(activity)
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const nextJourney = {
         ...initialJourney,
@@ -1639,12 +1644,7 @@ describe('automatic Admin snapshot application', () => {
     async ({ cached, timing, hostRelation }) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        activity.beginRead()
-      )
+      mockMutationActivity(activity)
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const host: NonNullable<GetAdminJourney['journey']['host']> = {
         __typename: 'Host',
@@ -1865,12 +1865,7 @@ describe('automatic Admin snapshot application', () => {
     async ({ cached, timing }) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        activity.beginRead()
-      )
+      mockMutationActivity(activity)
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const team: NonNullable<GetAdminJourney['journey']['team']> = {
         __typename: 'Team',
@@ -2062,12 +2057,7 @@ describe('automatic Admin snapshot application', () => {
     async (timing, sameJourney, write) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        activity.beginRead()
-      )
+      mockMutationActivity(activity)
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       const nextJourney: GetAdminJourney['journey'] = {
         ...initialJourney,
@@ -2254,12 +2244,7 @@ describe('automatic Admin snapshot application', () => {
     async (timing) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        activity.beginRead()
-      )
+      mockMutationActivity(activity)
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       let savedJourney = initialJourney
       let savedRevision = '10'
@@ -2804,12 +2789,7 @@ describe('automatic Admin snapshot application', () => {
         ],
         withSliderBlock(initialJourney, 'Image Zoom')
       )
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        view.activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        view.activity.beginRead()
-      )
+      mockMutationActivity(view.activity)
       try {
         const image = startDrag()
         await waitFor(() =>
@@ -3055,12 +3035,7 @@ describe('automatic Admin snapshot application', () => {
           ],
           withSliderBlock(initialJourney, control)
         )
-        vi.mocked(getMutationActivity).mockImplementation((ids) =>
-          view.activity.snapshot(ids)
-        )
-        vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-          view.activity.beginRead()
-        )
+        mockMutationActivity(view.activity)
         try {
           startDrag()
           expect(getSlider()).toHaveValue(sliderValue)
@@ -3201,12 +3176,7 @@ describe('automatic Admin snapshot application', () => {
       ],
       withCardBlur(initialJourney)
     )
-    vi.mocked(getMutationActivity).mockImplementation((ids) =>
-      view.activity.snapshot(ids)
-    )
-    vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-      view.activity.beginRead()
-    )
+    mockMutationActivity(view.activity)
     try {
       startBlurDrag()
       expect(
@@ -3492,12 +3462,7 @@ describe('automatic Admin snapshot application', () => {
         ],
         multiselectJourney(initialJourney, 1, 3)
       )
-      vi.mocked(getMutationActivity).mockImplementation((ids) =>
-        view.activity.snapshot(ids)
-      )
-      vi.mocked(beginMutationActivityRead).mockImplementation(() =>
-        view.activity.beginRead()
-      )
+      mockMutationActivity(view.activity)
       try {
         const input = screen.getByRole('spinbutton', {
           name: bound + ' selections'
