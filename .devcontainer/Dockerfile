@@ -61,9 +61,12 @@ RUN mv bin/act /usr/bin/
 RUN rm -rf bin
 
 # install OpenTofu (replaces terraform — see infrastructure/*.tf)
+# The version is pinned because the installer otherwise looks up the latest one
+# through GitHub's anonymous API, and the build fails once its hourly limit is used up.
+ARG OPENTOFU_VERSION=1.13.14
 RUN curl -fsSL https://get.opentofu.org/install-opentofu.sh -o /tmp/install-opentofu.sh \
     && chmod +x /tmp/install-opentofu.sh \
-    && /tmp/install-opentofu.sh --install-method standalone \
+    && /tmp/install-opentofu.sh --install-method standalone --opentofu-version "${OPENTOFU_VERSION}" \
     && rm /tmp/install-opentofu.sh
 
 RUN mkdir /home/node/.doppler \
