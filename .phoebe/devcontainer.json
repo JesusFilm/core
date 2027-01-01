@@ -1,0 +1,32 @@
+// The image Phoebe builds for its units in this repository. Phoebe has no
+// support for Compose files, so it cannot use .devcontainer/devcontainer.json.
+// Keep `features` and `NODE_OPTIONS` the same as in that file, and the
+// Puppeteer variables the same as in .devcontainer/docker-compose.yml.
+// It is not in .devcontainer/, where editors would offer it as a second
+// container to open.
+{
+  "name": "Core for Phoebe",
+  "build": {
+    "dockerfile": "../.devcontainer/Dockerfile",
+    "context": "../.devcontainer",
+    "target": "final"
+  },
+  "containerEnv": {
+    "NODE_OPTIONS": "--max-old-space-size=8192",
+    "PUPPETEER_EXECUTABLE_PATH": "/usr/bin/chromium",
+    "PUPPETEER_SKIP_CHROMIUM_DOWNLOAD": "true"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+      "moby": false
+    },
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/aws-cli:1": {},
+    "ghcr.io/devcontainers/features/python:1": {},
+    "ghcr.io/devcontainers/features/node:2": {
+      "nodeGypDependencies": true,
+      "version": "26.13.1"
+    }
+  }
+}
